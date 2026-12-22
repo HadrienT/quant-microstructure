@@ -40,6 +40,7 @@ import json
 import lzma
 import math
 import os
+import sys
 import time
 from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
@@ -47,9 +48,17 @@ from datetime import date
 from multiprocessing import get_context
 from pathlib import Path
 
-import numpy as np
+# One thread of linear algebra per process: more make this no faster, and one a core for each
+# process starves the machine. numpy reads this once, when it is first imported: a program that
+# imported it before has to set it itself.
+THREAD_LIMITS = {f"{lib}_NUM_THREADS": "1" for lib in ("OMP", "OPENBLAS", "MKL")}
+if "numpy" not in sys.modules:
+    for _name, _value in THREAD_LIMITS.items():
+        os.environ.setdefault(_name, _value)
 
-from ._core import DayReducer, build_info
+import numpy as np  # noqa: E402
+
+from ._core import DayReducer, build_info  # noqa: E402
 
 VERSION = 1
 
@@ -435,9 +444,9 @@ def main(argv=None) -> int:
         if args.force or not target.exists():
             jobs.append((path, target))
     failed = 0
-    # Fresh processes, so that each one's linear algebra keeps to its own core.
-    for library in ("OMP", "OPENBLAS", "MKL"):
-        os.environ.setdefault(f"{library}_NUM_THREADS", "1")
+    # Fresh processes, which read the limits whatever this one imported first.
+    for name, value in THREAD_LIMITS.items():
+        os.environ.setdefault(name, value)
     with ProcessPoolExecutor(args.jobs, mp_context=get_context("spawn")) as pool:
         for job, done in [(job, pool.submit(_write, job)) for job in jobs]:
             try:

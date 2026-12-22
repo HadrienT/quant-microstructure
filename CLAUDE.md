@@ -15,8 +15,8 @@ trading API key, anywhere. Never add one.
 ## Repository status
 
 **All work packages of this repository (M0, M2 to M8) are delivered.** The capture (M1, in
-`data-ingest`) now records Bitstamp's BTC/USD order-by-order feed, but nothing is calibrated on
-it yet. The repository was created on October 11, 2026. Update this section with each delivered
+`data-ingest`) records Bitstamp's BTC/USD order-by-order feed, and each day is reduced to its
+parameters before it is deleted (ADR-016); no model has been run with them yet. The repository was created on October 11, 2026. Update this section with each delivered
 work package.
 
 | Work package | Status |
@@ -30,6 +30,7 @@ work package.
 | M7 — Execution | delivered: `execution/` (discrete Almgren-Chriss, TWAP, VWAP, POV, schedule executor in the backtest, implementation shortfall). Limits: ADR-013 |
 | M8 — Market making | delivered: `mm/` (Avellaneda-Stoikov, exact and approximate Guéant-Lehalle-Fernandez-Tapia, market maker for the backtest, P&L decomposition, markouts). What the result is worth: ADR-014 |
 | M1 — Capture | **running, in `data-ingest`**: Bitstamp BTC/USD. Raw events in fixed-size binary files, in the format of ADR-007; catalogue and aggregates computed from the files (ADR-015). It unblocks everything else: measures, calibration, backtest on data |
+| Daily calibration | delivered: `calibration/` (streaming reducer) and `quantmicrostructure.calibration` (estimators, `qm-calibrate-day`), scheduled by `data-ingest`; definitions, validation and limits: ADR-016. Results of the first days: [`calibration/`](calibration/) |
 
 Three findings not to forget, recorded in the ADRs and issues: the square-root law is not
 reproduced by zero intelligence, so the repository does not verify it (§5.4 of the companion,
@@ -42,7 +43,8 @@ properties of §14). For the simulators: `sim/toy_models.hpp` (the three models 
 derivation), `sim/zero_intelligence.hpp`, `sim/hawkes.hpp`, `sim/queue_reactive.hpp`.
 
 For the measures: `measures/tape.hpp` first (ADR-010), then one file per family. On the Python
-side, everything is in `bindings/python/module.cpp`; the tests in `tests/python/` show how to chain
+side, everything is in `bindings/python/module.cpp` (the compiled `_core`, re-exported by the
+package) except the daily calibration, in `bindings/python/quantmicrostructure/calibration.py`; the tests in `tests/python/` show how to chain
 simulator, tape and measure.
 
 For the backtest: `replay/backtest.hpp`, whose comments carry the assumptions (ADR-011), then
@@ -110,6 +112,7 @@ touching two repositories means one issue in each, referencing each other.
 | `ctest --test-dir build -R BuildInfo` | Tests whose name contains a pattern |
 | `scripts/bench.sh` | Builds (preset `bench`, into `build-bench/`) and runs the benchmark; arguments go to google-benchmark, for example `--benchmark_filter=...` |
 | `scripts/build_wheel.sh` | `quantmicrostructure` wheel in `dist/` (without vcpkg: the library has no third-party dependency) |
+| `python scripts/validate_calibration.py` | Bias and interval coverage of the daily calibration on simulated days. **Rerun it, and update ADR-016, when an estimator changes** |
 | `pytest` | Python tests, on the wheel installed in the current environment (rebuild and reinstall it after a C++ change: `uv pip install --force-reinstall dist/*.whl`) |
 | `pre-commit run --all-files` | `clang-format` 18 and `black` |
 
@@ -117,7 +120,7 @@ Scripts bound the build and tests to `NPROC` processes (16 by default, 8 under A
 `NPROC=4 scripts/make.sh`.
 
 CMake targets: `quantMicrostructure` (the library), `quantMicrostructure_tests`,
-`quantMicrostructure_bench`, and `quantmicrostructure` (the Python module). Options:
+`quantMicrostructure_bench`, and `_core` (the Python module, inside the `quantmicrostructure` package). Options:
 `QM_BUILD_TESTS`, `QM_BUILD_BENCHMARKS`, `QM_BUILD_PYTHON`. A new source file or test is added by
 hand to its target's list.
 

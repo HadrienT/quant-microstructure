@@ -1,5 +1,6 @@
 import json
 import lzma
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -147,3 +148,38 @@ def test_a_day_file_and_its_result(tmp_path):
     (folder / "btcusd-2026-12-06.json").write_text(json.dumps(sidecar | {"events": 3}))
     assert cal.main([str(path), "--out", str(tmp_path / "other")]) == 1
     assert not list((tmp_path / "other").rglob("*.json"))
+
+
+def test_the_estimates_do_not_depend_on_the_number_of_threads(tmp_path):
+    """And the module alone keeps numpy to one thread."""
+    import os
+    import subprocess
+    import sys
+
+    program = """
+import json, sys
+import numpy as np
+from quantmicrostructure import calibration as cal
+from calibration_markets import quoted_market
+data = quoted_market(7200, 3, A=0.04, k=0.004, step=400, impact=370, xi=0.0, clustered=False)
+arrays = cal.reduce_records([data], 0, 7200) | {"start": 0}
+threads = int(open("/proc/self/status").read().split("Threads:")[1].split()[0])
+found = cal.calibrate(arrays, lot=1.0, reps=200, hours=2)
+json.dump([threads, found], sys.stdout)
+"""
+    clean = {k: v for k, v in os.environ.items() if not k.endswith("_NUM_THREADS")}
+    clean["PYTHONPATH"] = str(Path(__file__).parent)
+
+    def run(source, **limits):
+        out = subprocess.run(
+            [sys.executable, "-c", source],
+            env=clean | limits,
+            capture_output=True,
+            check=True,
+        )
+        return json.loads(out.stdout)
+
+    one, eight = (run(program, OPENBLAS_NUM_THREADS=n) for n in ("1", "8"))
+    assert one[1] == eight[1]
+    first = program.replace("import numpy as np\n", "")
+    assert run(first)[0] == 1
