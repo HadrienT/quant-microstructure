@@ -36,14 +36,22 @@ It is built around the three questions of the field:
   implementation shortfall;
 - market making: Avellaneda-Stoikov and Guéant-Lehalle-Fernandez-Tapia
   quotes, a market maker for the backtest, P&L decomposition and markouts;
+- the daily calibration of a recorded day: fill intensity by distance, with an
+  exponential and a heavier-tailed fit, volatility at several horizons, spread,
+  order flow imbalance, price impact, each with a bootstrap interval;
 - all of it available from Python.
 
 ## Status
 
-**Every model is tested on simulated markets, and no parameter is calibrated
-yet.** `data-ingest` has been recording Bitstamp's BTC/USD order-by-order feed
-since October 2026 in the format this library replays; calibrating on it is the
-next step. One expected result is **not** obtained: the zero-intelligence
+**Every model is tested on simulated markets. Parameters are now calibrated
+every day on a real one, but no model has been run with them yet.**
+`data-ingest` has been recording Bitstamp's BTC/USD order-by-order feed since
+October 2026 and deletes the events after two weeks; `qm-calibrate-day` reduces
+each day to the parameters worth keeping, with their intervals. The days from 8
+December 2026 on are in [`calibration/`](calibration/), and ADR-016 in
+[`blueprint/decisions.md`](blueprint/decisions.md) says what they are worth: the
+exponential fill intensity of the quoting models holds up to about $5 from the
+mid and understates the fills beyond. One expected result is **not** obtained: the zero-intelligence
 simulator does not reproduce the square-root law of metaorder impact (see
 ADR-012 in [`blueprint/decisions.md`](blueprint/decisions.md)).
 
@@ -106,6 +114,13 @@ for latency in (0.0, 0.05, 2.0):
             latency=latency, queue_model=queue_model,
         )
         print(report["assumptions"], report["pnl"], report["decomposition"])
+```
+
+A recorded day is calibrated from the command line, in about a minute and 100
+MB of memory:
+
+```bash
+qm-calibrate-day btcusd-2026-12-14.qmev.xz --out calibration/ --jobs 1
 ```
 
 Prices are in ticks, quantities in lots, timestamps in nanoseconds; the

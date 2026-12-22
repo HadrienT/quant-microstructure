@@ -18,6 +18,7 @@ add_executable(quantMicrostructure_tests
   testImpact.cpp
   testExecution.cpp
   testMarketMaking.cpp
+  testDayReducer.cpp
 )
 target_link_libraries(quantMicrostructure_tests
   PRIVATE

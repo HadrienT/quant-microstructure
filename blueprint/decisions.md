@@ -632,3 +632,151 @@ Le service de capture lui-même (une connexion permanente, dans
 `data-ingest`) reste comme le proposait l'ADR-004 et comme le dit
 `CLAUDE.md` : ce dépôt n'ouvre aucune connexion réseau.
 
+---
+
+## ADR-016 — Daily calibration: what is measured, how, and what it assumes
+
+**Decision** (22 December 2026). The raw events are deleted after 14 days, so
+each closed day is reduced to its parameters, for the day and for each hour,
+in a JSON file of about 14 kB. The estimators are here
+(`calibration/day_reducer.hpp` for the streaming part in C++,
+`quantmicrostructure.calibration` for the statistics, command
+`qm-calibrate-day`). The schedule is in `data-ingest`, where the files are: it
+installs the wheel at a pinned commit, runs it every night and stores the rows
+in Postgres. Its files stay read-only.
+
+**Definitions.** Distances in ticks, quantities in coins, time in seconds.
+
+| Parameter | Estimator |
+|---|---|
+| `rate_d` | aggressive orders per second and per side whose farthest fill is at least d from the mid just before the first one. An aggressive order is every fill of the same side at the same exchange time (as in the tape, ADR-010) |
+| `A`, `k` | rate A·exp(−k·d) (Avellaneda & Stoikov 2008), fitted between 10 and 1,000 ticks ($0.10 to $10): maximum likelihood on the orders that reach 10 ticks, those beyond 1,000 counted as "at least 1,000" |
+| `exp_ks`, `exp_r2` | quality of that fit: largest gap between the two survival functions; R² of the log of the rate on the distance at 12 distances |
+| `tail_xi`, `tail_scale` | generalised Pareto law of the same distances, without an upper limit, by profile likelihood (Grimshaw 1993), ξ ≥ 0. ξ = 0 is the exponential law; ξ > 0 a power tail of exponent 1/ξ |
+| `sigma_h` | root of the mean squared mid change over h, divided by √h, at 0.1, 1, 10, 60, 300 and 1,800 s |
+| `spread_mean`, `spread_one_tick`, `depth` | averages over the time the book is known, two-sided and not crossed |
+| `ofi_beta`, `ofi_r2` | mid change on order flow imbalance over 10 s, with a constant (Cont, Kukanov & Stoikov 2014, §2.1 and §3) |
+| `kyle_lambda`, `flow_r2` | the same regression on the signed volume traded: the simple impact measure |
+| `response_h` | mean mid change from just before an aggressive order to h later, in its direction |
+| `quality`, `recorder` | gaps, events missing, resets, events refused by the book, time with an unknown or crossed book; the recorder's own counts |
+
+Between the last event before a gap and the fresh book that follows, nothing
+is measured.
+
+**Intervals.** 95 %, circular block bootstrap of the minutes of the period
+(500 draws; blocks of 30 minutes for a day, 5 for an hour), the same draw for
+every parameter. They say how well *this* period was measured. They do not say
+where tomorrow will be: from one day to the next the parameters move by about two
+to nine times their interval's standard error.
+
+**Validation.** `scripts/validate_calibration.py`, 100 simulated days per
+market, true values known. The zero-intelligence simulator has no closed
+formula for these parameters, so the markets are built for the purpose
+(`tests/python/calibration_markets.py`) and go through the same event format,
+book and reducer; the repository's simulator serves to check Kyle's lambda and
+the spread against the existing measures of `measures/`.
+
+| market | parameter | truth | mean estimate | bias | bias / se | coverage |
+|---|---|---|---|---|---|---|
+| exponential | `sigma_1s` | 413.5 | 413.5 | +0.0% | +1.3 | 93.0% |
+| exponential | `sigma_10s` | 413.5 | 413.2 | -0.1% | -1.0 | 97.0% |
+| exponential | `sigma_60s` | 413.5 | 412.9 | -0.1% | -0.7 | 93.0% |
+| exponential | `sigma_300s` | 413.5 | 411.6 | -0.4% | -1.2 | 95.0% |
+| exponential | `sigma_1800s` | 413.5 | 410.6 | -0.7% | -0.7 | 91.0% |
+| exponential | `response_1s` | 370 | 370.5 | +0.1% | +0.9 | 96.0% |
+| exponential | `response_10s` | 370 | 369.7 | -0.1% | -0.2 | 93.0% |
+| exponential | `response_60s` | 370 | 366.9 | -0.9% | -0.8 | 89.0% |
+| exponential | `order_rate` | 0.04 | 0.04006 | +0.1% | +1.2 | 91.0% |
+| exponential | `A` | 0.04 | 0.04006 | +0.1% | +1.2 | 91.0% |
+| exponential | `k` | 0.004 | 0.004005 | +0.1% | +1.0 | 95.0% |
+| clustered | `sigma_1s` | 413.5 | 413.4 | -0.0% | -0.6 | 97.0% |
+| clustered | `sigma_10s` | 413.5 | 413.6 | +0.0% | +0.5 | 96.0% |
+| clustered | `sigma_60s` | 413.5 | 414.9 | +0.3% | +1.9 | 92.0% |
+| clustered | `sigma_300s` | 413.5 | 411.5 | -0.5% | -1.2 | 93.0% |
+| clustered | `sigma_1800s` | 413.5 | 410 | -0.8% | -0.7 | 91.0% |
+| clustered | `response_1s` | 370 | 370.2 | +0.1% | +0.4 | 95.0% |
+| clustered | `response_10s` | 370 | 368.8 | -0.3% | -0.8 | 94.0% |
+| clustered | `response_60s` | 370 | 370.8 | +0.2% | +0.2 | 94.0% |
+| clustered | `order_rate` | 0.04 | 0.04 | +0.0% | +0.0 | 96.0% |
+| clustered | `A` | 0.04 | 0.03999 | -0.0% | -0.1 | 96.0% |
+| clustered | `k` | 0.004 | 0.004009 | +0.2% | +1.7 | 91.0% |
+| heavy tail | `tail_xi` | 0.3 | 0.3012 | +0.4% | +0.8 | 96.0% |
+| heavy tail | `tail_scale` | 253 | 252.5 | -0.2% | -1.0 | 97.0% |
+| stylised book | `ofi_beta` | 0.01 | 0.009998 | -0.0% | -0.5 | 92.0% |
+| stylised book | `kyle_lambda` | 0.01 | 0.009979 | -0.2% | -0.7 | 93.0% |
+
+No bias shows (none beyond two standard errors). Coverage over the 26 rows
+averages 94 %, and goes from 89 to 97 %: slightly under 95 for the slow
+measures (1,800 s volatility, 60 s response), which a day holds few times. The
+"clustered" market sends its orders in bursts; "heavy tail" has ξ = 0.3. These
+markets test the estimators, not whether the model is right for a real one.
+
+**What the first 14 days say** (BTC/USD, 8 to 21 December 2026, in
+[`calibration/`](../calibration/)).
+
+| | Mean of the days | Lowest | Highest |
+|---|---|---|---|
+| aggressive orders per second and side | 0.21 | 0.09 | 0.41 |
+| A, per second and side | 0.064 | 0.018 | 0.188 |
+| 1/k, dollars | 2.58 | 2.17 | 3.59 |
+| R² of the exponential | 0.983 | 0.976 | 0.994 |
+| ξ of the tail | 0.29 | 0.17 | 0.50 |
+| σ at 1 s, ticks/√s | 508 | 340 | 725 |
+| σ at 60 s, ticks/√s | 541 | 360 | 783 |
+| σ at 30 min, ticks/√s | 504 | 300 | 841 |
+| mean spread, ticks | 47 | 18 | 110 |
+| share of the time at one tick | 0.84 | 0.74 | 0.93 |
+| β of the order flow imbalance, ticks per coin | 103 | 81 | 152 |
+| its R² | 0.52 | 0.45 | 0.61 |
+| Kyle's λ, ticks per coin | 424 | 146 | 770 |
+| response after 1 s, ticks | 418 | 271 | 642 |
+| response after 60 s, ticks | 461 | 179 | 921 |
+
+- **The exponential law is a fair description up to about $5, and wrong
+  beyond.** Its R² is 0.976 to 0.994, but the largest gap between the
+  survival functions is 4 to 9 points, far outside sampling error with
+  thousands of orders. At $10 the measured rate is 1.5 to 2.9 times the fitted one, at
+  $20 5 to 55 times. ξ is above zero on every day (lowest bound of an interval:
+  0.07). A market maker quoting far from the mid would be filled much more
+  often than A·exp(−k·d) says.
+- **Fills do not depend on the distance alone.** A follows volatility
+  (correlation 0.82 over the 14 days); k hardly does (0.11). Treating A as a
+  constant over a day is the weakest assumption of the quoting models.
+- **The price moves far more than the depth at the best price implies**:
+  β × 2 × depth would be 1 in the stylised book of Cont et al.; it is 119 to
+  180. A tick of one cent is no constraint here, the book is sparse behind the
+  best price.
+- **Order flow explains half of the 10-second moves** (R² 0.45 to 0.61), the
+  volume traded 1 to 6 %.
+
+**Difference with the pilot** of 21 December, which gave 1/k = $3.1 on 14–18
+December. Same orders (183,716, the same count day by day), another
+definition: the pilot measured the distance from the first fill, and drew a
+straight line through the log of the rate, which gives the few far orders the
+same weight as the thousands near. From the first fill, maximum likelihood
+gives $2.55 to $2.89; from the mid, as the models define it, $2.17 to $2.49.
+
+**Limits.**
+
+- **A distance reached by an order is not a fill.** A quote at d also needs
+  its place in the queue at d, and would change what others do. A is an upper
+  bound for a small order at the front.
+- Hidden orders and what the venue does not publish are not seen.
+- `kyle_lambda` and `ofi_beta` are associations over the same 10 seconds, not
+  the effect of an order one would send.
+- With hourly blocks of 5 minutes there are 12 blocks: the hourly intervals
+  are rough, and too narrow for the slow horizons.
+- One pair, one venue, 14 days of December.
+
+**Rejected.**
+
+- *Calibrating in `data-ingest`*: the estimators belong next to the models
+  that use them, and need the book and the measures of this library.
+- *A Python loop over the events*: a day has up to 39 million. The C++ reducer
+  replays one in some 15 seconds. With the decompression and the bootstrap a day
+  takes 26 to 63 seconds, on one core and in about 100 MB; the 14 days took 2
+  min 55 s, five at a time.
+- *Keeping the per-second sums*: they would allow other estimators later, at
+  several megabytes a day. To reopen if a study needs it.
+- *Fitting a law with a distance and a volatility term*: worth doing, but it is
+  a study, not a daily reduction. The hourly rows are enough to start it.

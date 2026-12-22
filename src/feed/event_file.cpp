@@ -65,6 +65,26 @@ namespace quantMicrostructure
         out_.write(record.data(), static_cast<std::streamsize>(record.size()));
     }
 
+    Event decodeRecord(const char *at)
+    {
+        const std::uint64_t type = get<1>(at + 48);
+        const std::uint64_t side = get<1>(at + 49);
+        if (type > static_cast<std::uint64_t>(EventType::Clear) || side > static_cast<std::uint64_t>(Side::Sell))
+        {
+            throw std::runtime_error("event file: invalid record");
+        }
+        Event event;
+        event.ts = static_cast<Timestamp>(get<8>(at));
+        event.ts_recv = static_cast<Timestamp>(get<8>(at + 8));
+        event.seq = get<8>(at + 16);
+        event.order_id = get<8>(at + 24);
+        event.price = static_cast<Price>(get<8>(at + 32));
+        event.qty = static_cast<Quantity>(get<8>(at + 40));
+        event.type = static_cast<EventType>(type);
+        event.side = static_cast<Side>(side);
+        return event;
+    }
+
     EventReader::EventReader(std::istream &in)
         : in_(in)
     {
@@ -99,21 +119,7 @@ namespace quantMicrostructure
         {
             throw std::runtime_error("event file: truncated record");
         }
-        const char *at = record.data();
-        const std::uint64_t type = get<1>(at + 48);
-        const std::uint64_t side = get<1>(at + 49);
-        if (type > static_cast<std::uint64_t>(EventType::Clear) || side > static_cast<std::uint64_t>(Side::Sell))
-        {
-            throw std::runtime_error("event file: invalid record");
-        }
-        event.ts = static_cast<Timestamp>(get<8>(at));
-        event.ts_recv = static_cast<Timestamp>(get<8>(at + 8));
-        event.seq = get<8>(at + 16);
-        event.order_id = get<8>(at + 24);
-        event.price = static_cast<Price>(get<8>(at + 32));
-        event.qty = static_cast<Quantity>(get<8>(at + 40));
-        event.type = static_cast<EventType>(type);
-        event.side = static_cast<Side>(side);
+        event = decodeRecord(record.data());
         return true;
     }
 
