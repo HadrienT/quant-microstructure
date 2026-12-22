@@ -7,13 +7,16 @@ set(PYBIND11_FINDPYTHON ON)
 # is built for.
 find_package(pybind11 CONFIG REQUIRED)
 
-pybind11_add_module(quantmicrostructure module.cpp)
+# The compiled module is quantmicrostructure._core; the package around it
+# (quantmicrostructure/, next to this file) re-exports it and adds the Python
+# side of the calibration.
+pybind11_add_module(_core module.cpp)
 
-target_link_libraries(quantmicrostructure PRIVATE quantMicrostructure)
+target_link_libraries(_core PRIVATE quantMicrostructure)
 
-qm_set_warnings(quantmicrostructure)
+qm_set_warnings(_core)
 
-install(TARGETS quantmicrostructure
-  LIBRARY DESTINATION .
-  RUNTIME DESTINATION .
+install(TARGETS _core
+  LIBRARY DESTINATION quantmicrostructure
+  RUNTIME DESTINATION quantmicrostructure
 )

@@ -21,6 +21,11 @@ namespace quantMicrostructure
     /// Bytes per event: six 64-bit fields, then the type and the side.
     inline constexpr std::size_t EventRecordSize = 50;
 
+    /// One event from its EventRecordSize bytes, for a reader that has the
+    /// records from elsewhere than a stream (a compressed file). Throws
+    /// std::runtime_error on an unknown type or side.
+    Event decodeRecord(const char *record);
+
     class EventWriter
     {
       public:

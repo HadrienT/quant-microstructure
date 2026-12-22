@@ -5,6 +5,7 @@
 #include "quantMicrostructure/book/level_aggregator.hpp"
 #include "quantMicrostructure/book/level_book.hpp"
 #include "quantMicrostructure/book/order_book.hpp"
+#include "quantMicrostructure/calibration/day_reducer.hpp"
 #include "quantMicrostructure/core/build_info.hpp"
 #include "quantMicrostructure/core/event.hpp"
 #include "quantMicrostructure/execution/almgren_chriss.hpp"
@@ -38,6 +39,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace py = pybind11;
@@ -1208,9 +1210,103 @@ namespace
             "market.");
     }
 
+    void bindCalibration(py::module_ &m)
+    {
+        py::class_<DayReducer>(m, "DayReducer",
+                               "Reads one day of an 'l3' stream, block after block, and keeps what the\n"
+                               "calibration needs (quantmicrostructure.calibration).")
+            .def(py::init<Timestamp, std::size_t, Timestamp>(), py::arg("start"), py::arg("seconds"), py::arg("grid"),
+                 "The period starts at `start` (ns) and lasts `seconds`; the mid price is\n"
+                 "sampled every `grid` ns, which must divide one second.")
+            .def(
+                "push_records",
+                [](DayReducer &r, const py::bytes &records)
+                {
+                    const std::string_view data = records;
+                    if (data.size() % EventRecordSize != 0)
+                    {
+                        throw std::invalid_argument("push_records: not a whole number of records");
+                    }
+                    const py::gil_scoped_release release;
+                    for (std::size_t i = 0; i < data.size(); i += EventRecordSize)
+                    {
+                        r.push(decodeRecord(data.data() + i));
+                    }
+                },
+                py::arg("records"), "Whole records of an event file, without its header.")
+            .def(
+                "push_stream",
+                [](DayReducer &r, const EventStream &stream)
+                {
+                    if (stream.kind != StreamKind::OrderByOrder)
+                    {
+                        throw std::invalid_argument("push_stream: an 'l3' stream is expected");
+                    }
+                    for (const Event &event : stream.events)
+                    {
+                        r.push(event);
+                    }
+                },
+                py::arg("stream"), "The events of a stream, a simulated one for instance.")
+            .def("finish", &DayReducer::finish, py::arg("end"), "Closes the period at `end` (ns), once.")
+            .def(
+                "arrays",
+                [](const DayReducer &r)
+                {
+                    py::dict seconds;
+                    const auto &s = r.seconds();
+                    seconds["quoted"] = column<double>(s, [](const SecondSummary &x)
+                                                       { return x.quoted; });
+                    seconds["at_one_tick"] = column<double>(s, [](const SecondSummary &x)
+                                                            { return x.at_one_tick; });
+                    seconds["spread_time"] = column<double>(s, [](const SecondSummary &x)
+                                                            { return x.spread_time; });
+                    seconds["depth_time"] = column<double>(s, [](const SecondSummary &x)
+                                                           { return x.depth_time; });
+                    seconds["ofi"] = column<double>(s, [](const SecondSummary &x)
+                                                    { return x.order_flow_imbalance; });
+                    seconds["signed_volume"] = column<double>(s, [](const SecondSummary &x)
+                                                              { return x.signed_volume; });
+                    py::dict orders;
+                    const auto &o = r.orders();
+                    orders["ts"] = column<std::int64_t>(o, [](const AggressiveOrder &x)
+                                                        { return x.ts; });
+                    orders["sign"] = column<std::int8_t>(o, [](const AggressiveOrder &x)
+                                                         { return x.sign; });
+                    orders["qty"] = column<std::int64_t>(o, [](const AggressiveOrder &x)
+                                                         { return x.qty; });
+                    orders["twice_mid"] = column<std::int64_t>(o, [](const AggressiveOrder &x)
+                                                               { return x.twice_mid; });
+                    orders["first"] = column<std::int64_t>(o, [](const AggressiveOrder &x)
+                                                           { return x.first; });
+                    orders["farthest"] = column<std::int64_t>(o, [](const AggressiveOrder &x)
+                                                              { return x.farthest; });
+                    const RecordingQuality &q = r.quality();
+                    py::dict quality;
+                    quality["events"] = q.events;
+                    quality["gaps"] = q.gaps;
+                    quality["missing"] = q.missing;
+                    quality["resets"] = q.resets;
+                    quality["refused"] = q.refused;
+                    quality["backwards"] = q.backwards;
+                    quality["crossed_seconds"] = static_cast<double>(q.crossed) / NanosPerSecond;
+                    quality["unknown_seconds"] = static_cast<double>(q.unknown) / NanosPerSecond;
+                    py::dict out;
+                    out["twice_mid"] = column<std::int64_t>(r.twiceMid(), [](std::int64_t x)
+                                                            { return x; });
+                    out["seconds"] = seconds;
+                    out["orders"] = orders;
+                    out["quality"] = quality;
+                    return out;
+                },
+                "What was kept: 'twice_mid' (twice the mid in ticks on the grid, -1 when the\n"
+                "book is not trusted), 'seconds' (sums per second; times in ns), 'orders'\n"
+                "(one row per aggressive order) and 'quality' (counts).");
+    }
+
 } // namespace
 
-PYBIND11_MODULE(quantmicrostructure, m)
+PYBIND11_MODULE(_core, m)
 {
     m.doc() = "quantMicrostructure: order book, matching engine, flow simulators, "
               "execution and market-making models";
@@ -1237,4 +1333,5 @@ PYBIND11_MODULE(quantmicrostructure, m)
     bindImpact(m);
     bindExecution(m);
     bindMarketMaking(m);
+    bindCalibration(m);
 }
