@@ -13,9 +13,9 @@
 // estimator can be checked against the truth it is supposed to find.
 //
 // The formulas below are derived in the comments and checked by simulation in
-// tests/testToyModels.cpp. They have NOT been re-read in the original articles
-// (Roll 1984, Kyle 1985, Glosten & Milgrom 1985), which is why no equation
-// number is cited.
+// tests/testToyModels.cpp. Those of Roll (1984) and Kyle (1985) were re-read in
+// the articles, whose equations are cited. Glosten & Milgrom (1985) was NOT: its
+// two-value example comes from O'Hara (1995), section 3.3.
 
 namespace quantMicrostructure
 {
@@ -41,7 +41,10 @@ namespace quantMicrostructure
     /// Then p_t - p_{t-1} = u_t + (s / 2)(e_t - e_{t-1}), where the moves u are
     /// independent, so that
     ///
-    ///     Cov(p_t - p_{t-1}, p_{t-1} - p_{t-2}) = -(s / 2)^2 Var(e) = -s^2 / 4.
+    ///     Cov(p_t - p_{t-1}, p_{t-1} - p_{t-2}) = -(s / 2)^2 Var(e) = -s^2 / 4,
+    ///
+    /// which is Roll's equation (1), on price changes. His equation (2) applies
+    /// it to returns, where it is only approximate (his note 5).
     ///
     /// Assumes independent trade signs, which real order flow contradicts
     /// (section 3 of the companion).
@@ -78,6 +81,12 @@ namespace quantMicrostructure
     ///
     /// The price then reveals half of the insider's information:
     /// Var(v | p) = sigma_v^2 / 2.
+    ///
+    /// Kyle (1985), section 2: the two conditions are his equations (2.6) and
+    /// (2.8), with Sigma_0 = sigma_v^2, and the residual variance is on p. 1319.
+    /// His theorem 1 gives this beta, but prints lambda = 2 (sigma_u^2 /
+    /// Sigma_0)^(-1/2), four times the value that (2.6) and (2.8) imply: a
+    /// misprint, the factor 2 should be 1/2.
     KyleEquilibrium kyleEquilibrium(const KyleParams &params);
 
     /// One auction of the one-period model.
@@ -127,6 +136,10 @@ namespace quantMicrostructure
     ///
     /// and ask = E[V | buy], bid = E[V | sell]. At theta = 1/2 the spread is
     /// pi (v_high - v_low).
+    ///
+    /// This two-value market is the simple version of the model given by O'Hara
+    /// (1995), section 3.3: quotes in (3.3) and (3.4), Bayes' rule in (3.5).
+    /// The 1985 article is more general and was not read.
     GlostenMilgromQuotes glostenMilgromQuotes(const GlostenMilgromParams &params, double belief);
 
     struct GlostenMilgromTrade
