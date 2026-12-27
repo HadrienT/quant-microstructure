@@ -676,7 +676,7 @@ monde simulé.
 | Lot | Dépôt | Contenu | Critère d'acceptation |
 |---|---|---|---|
 | **M0 — Socle** | ici | CMake, presets, vcpkg, GoogleTest, google-benchmark, clang-format 18, pre-commit, CI, squelette du wheel. Même chaîne que `quant-backtest` | `scripts/make.sh` construit et passe un test ; le wheel s'importe ; la CI est verte |
-| **M1 — Capture** | `data-ingest` | Enregistrement continu du carnet et des transactions d'une ou deux paires sur une bourse de cryptomonnaies (flux public, sans compte) ; stockage décidé (ADR-015), rétention à décider ; contrôles : trous de séquence, carnet croisé, horloge | Une journée complète rejouée reconstruit à chaque instantané le carnet publié par la bourse. Le taux de trous est mesuré et rapporté |
+| **M1 — Capture** | `data-ingest` | Enregistrement continu du carnet et des transactions d'une ou deux paires sur une bourse de cryptomonnaies (flux public, sans compte) ; stockage décidé (ADR-015), 14 jours conservés ; contrôles : trous de séquence, carnet croisé, horloge | Une journée complète rejouée reconstruit à chaque instantané le carnet publié par la bourse. Le taux de trous est mesuré et rapporté |
 | **M2 — Carnet et moteur d'appariement** | ici | `core/`, `feed/`, `book/`, `matching/` : carnet L3, priorité prix-temps, ordres limités, au marché, annulations ; reconstruction L2 ; premier benchmark | Tests de propriété du §14 (conservation, jamais croisé, priorité, aller-retour du flux). Benchmark publié |
 | **M3 — Mesures et faits stylisés** | ici | `measures/` : les mesures du §4.5 et du §7, autocorrélation des signes, fonction de réponse, graphique de signature, déséquilibre et prochain mouvement | Sur un modèle de Roll simulé, l'estimateur retrouve la fourchette. Sur un brownien sans bruit le graphique de signature est plat ; avec bruit, le biais mesuré vaut $2n\omega^2$ |
 | **M4 — Simulateurs de flux** | ici | `sim/` : intelligence zéro, Hawkes (amincissement d'Ogata, maximum de vraisemblance), queue-reactive, modèles jouets | Hawkes : intensité moyenne simulée égale à $\mu/(1-n)$ ; le maximum de vraisemblance retrouve les paramètres ; les durées changées de temps passent un test d'exponentialité |
@@ -723,17 +723,18 @@ une page sur le site de `quant-modeling`.
 
 ## 15. Données et limites assumées
 
-Rien de ce qui suit n'a été mesuré : c'est l'état des connaissances au
-11 octobre 2026, à confirmer au lot M1.
+State on 27 December 2026. The capture (M1) has been running in `data-ingest` since October 2026; the figures
+are those of its `docs/order-book-capture.md`, measured on the full days of 12 October to 14 December.
 
-| Besoin | Ce qu'on a | Ce qui manque | Décision |
+| Need | What we have | What is missing | Decision |
 |---|---|---|---|
-| Carnet et transactions | rien : la base de `data-ingest` ne contient que des données quotidiennes | tout | Capturer le flux public d'une bourse de cryptomonnaies : gratuit, sans compte, ouvert en continu, avec le côté agresseur des transactions. La disponibilité d'un flux L3 dépend de la place : à vérifier dans sa documentation |
-| Carnet sur actions | rien | les flux des places actions sont payants (LOBSTER pour la recherche, Databento à l'usage) | Pas d'achat tant que les lots M2 à M5 ne tournent pas sur données capturées. Les prix sont à relever au moment de décider |
-| Historique | rien | un flux capturé ne remonte pas dans le passé : l'historique s'accumule à partir du jour où la capture démarre | Démarrer M1 tôt, même avant d'en avoir besoin, et ne pas l'interrompre |
-| Volume de stockage | inconnu | une mesure sur une journée | Le format est choisi sans attendre la mesure (ADR-015 : fichiers binaires de taille fixe, séries temporelles en appui). La mesure reste à faire : elle fixe la rétention et la compression |
-| Métaordres | rien, et il n'en existe pas de publics | début et fin de gros ordres | La loi en racine carrée ne pourrait se vérifier qu'en simulateur, et celui du dépôt ne la reproduit pas (§5.4) |
-| Horloge | celle du serveur | une synchronisation meilleure que NTP | Garder l'horodatage de la bourse **et** celui de réception ; ne rien conclure sous la milliseconde |
+| Book and trades | Bitstamp's BTC/USD, order by order (L3), with the aggressor side of the trades: 28.6 million events a day on average since 4 November | a pair whose spread is wide compared with the tick: the ones looked at hardly trade | One pair recorded. A second one is added the day a study needs it |
+| Quality of the capture | 0.54 gaps a day since 4 November, one checkpoint in 5,889 that differs from the exchange's book, no crossed book; 33.5 gaps a day in the first weeks | the reason for the bad first weeks | Read the `quality` and `recorder` blocks of a day (`calibration/`) before using it |
+| Order book of equities | nothing | equity feeds are paid (LOBSTER for research, Databento by use) | No purchase until work packages M2 to M5 have run on captured data. Prices to be checked when deciding |
+| History | the raw events of the last 14 days, and the parameters of each day in `calibration/`, from 8 December 2026 on | older raw events: they are deleted, and Bitstamp does not serve them again | Reduce each day to its parameters before its file is deleted (ADR-016) |
+| Storage | 0.33 GB a day once compressed (0.55 GB at most), about 5 GB for two weeks | nothing | Fixed-size binary files, time series in support (ADR-015); 14 days kept, 40 GB at most |
+| Metaorders | nothing, and no public data exist | start and end of large orders | The square-root law could only be checked in a simulator, and this repository's does not reproduce it (§5.4) |
+| Clock | the exchange's, cut to the millisecond, and the server's, both kept on every event | a synchronisation better than NTP | Conclude nothing below the millisecond |
 
 Limites à écrire partout où un résultat est montré : un marché de
 cryptomonnaies n'est pas un marché actions (pas d'enchère, pas de teneur de
