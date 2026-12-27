@@ -481,8 +481,9 @@ namespace quantMicrostructure
 
     // The same exponential decay with a concave impact can be manipulated:
     // buying slowly moves the price more per lot than selling quickly brings
-    // it back. This is the inconsistency Gatheral (2010) points out, and the
-    // check that the test above is able to fail.
+    // it back. This is the inconsistency Gatheral (2010) points out, with the
+    // round trip of his slides (f(v) = sqrt(v), accumulated at rate 0.2 and
+    // liquidated at rate 1), and the check that the test above is able to fail.
     TEST(ImpactTradingCost, ConcaveImpactWithExponentialDecayAdmitsOne)
     {
         std::vector<double> kernel(4000);
@@ -501,6 +502,32 @@ namespace quantMicrostructure
         }
         EXPECT_LT(impactTradingCost(round_trip, kernel, 0.5), 0.0);
         EXPECT_GT(impactTradingCost(round_trip, kernel, 1.0), 0.0);
+    }
+
+    // Which leg must be the fast one depends on the shape of the impact: slow
+    // buying and fast selling profits from a concave impact and loses with a
+    // convex one, and the reverse round trip does the opposite.
+    TEST(ImpactTradingCost, TheProfitableDirectionDependsOnTheShapeOfTheImpact)
+    {
+        std::vector<double> kernel(4000);
+        for (std::size_t i = 0; i < kernel.size(); ++i)
+        {
+            kernel[i] = std::exp(-0.0001 * static_cast<double>(i));
+        }
+        const auto round_trip = [](int buys, int sells)
+        {
+            std::vector<double> trades;
+            trades.insert(trades.end(), static_cast<std::size_t>(buys), 1.0 / buys);
+            trades.insert(trades.end(), static_cast<std::size_t>(sells), -1.0 / sells);
+            return trades;
+        };
+        const std::vector<double> slow_then_fast = round_trip(1000, 200);
+        const std::vector<double> fast_then_slow = round_trip(200, 1000);
+
+        EXPECT_LT(impactTradingCost(slow_then_fast, kernel, 0.5), 0.0);
+        EXPECT_GT(impactTradingCost(fast_then_slow, kernel, 0.5), 0.0);
+        EXPECT_GT(impactTradingCost(slow_then_fast, kernel, 1.5), 0.0);
+        EXPECT_LT(impactTradingCost(fast_then_slow, kernel, 1.5), 0.0);
     }
 
 } // namespace quantMicrostructure

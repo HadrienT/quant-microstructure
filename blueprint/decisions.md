@@ -428,15 +428,20 @@ sur données réelles.
 **Formules.** Relues dans l'article : modèle de propagateur, réponse,
 forme en loi de puissance et exposant critique (Bouchaud et al. 2004, éq. 1,
 12, 17, 22, 23) ; modèle de découpage et exposant de la corrélation (Lillo,
-Mike & Farmer 2005, §II, éq. 16 et 17). **Non relu** : Gatheral (2010), dont
-seul le résumé a pu être lu ; il confirme l'énoncé du §5.5 (décroissance
-exponentielle compatible seulement avec un impact linéaire).
+Mike & Farmer 2005, §II, éq. 16 et 17).
+
+**Updated on 2026-12-27** (issue #16): the model, the cost and the result of
+Gatheral (2010) on exponential decay were read in the author's slides of the same
+title (5 January 2009) and in Schneider & Lillo (arXiv:1612.07742, eq. 1 and 6,
+corollary 3.6). They match the code. The journal text itself was not read.
 
 **Corrigé dans le compagnon.** Le §5.5 illustrait l'arbitrage par « acheter
 vite, revendre lentement ». Avec un impact concave, c'est l'inverse qui
 gagne dans notre modèle : acheter lentement (chaque lot pousse davantage le
 prix) et revendre vite. Le sens dépend de la forme de l'impact ; le §5.5 le
-dit depuis le 12 octobre 2026.
+dit depuis le 12 octobre 2026. Gatheral's slides use the same direction for
+$f(v) = \sqrt{v}$ (accumulate at rate 0.2, liquidate at rate 1), and a test now
+checks that a convex impact reverses it (2026-12-27).
 
 **Écarté.**
 - *Ajuster le propagateur avec le facteur $\ln V$ de l'article* : les
