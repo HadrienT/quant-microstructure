@@ -351,6 +351,13 @@ noyau : par exemple, une décroissance exponentielle n'est compatible qu'avec
 un impact instantané linéaire. C'est un test à faire passer à tout modèle
 d'impact du dépôt.
 
+The direction is the one of Gatheral's own example: with $f(v) = \sqrt{v}$ and
+an exponential decay, he accumulates at rate 0.2 and liquidates at rate 1. With
+a convex impact it is the reverse round trip, buying fast and selling slowly,
+that wins; `tests/testImpact.cpp` checks both. For a power-law kernel
+$\tau^{-\gamma}$ and an impact $v^\delta$, he gives two necessary conditions:
+$\gamma + \delta \ge 1$ and $\gamma \ge 2 - \log 3 / \log 2 \approx 0.415$.
+
 ---
 
 ## 6. Modèles de flux et de carnet

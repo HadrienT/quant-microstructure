@@ -47,7 +47,9 @@ namespace quantMicrostructure
     /// just before it, -1 below (the rule of Bouchaud et al. 2004, section
     /// 2.1); at the mid, or without a two-sided quote, the tick test. This is
     /// the algorithm attributed to Lee & Ready (1991), whose article was not
-    /// re-read: in particular no delay is applied to the quotes.
+    /// re-read. No delay is applied to the quotes: lagging them answers reported
+    /// quote times that do not match the trades (Jurkatis 2020, Bank of England
+    /// working paper, note 4), whereas here both come from one ordered stream.
     std::vector<double> quoteRuleSigns(const Tape &tape);
 
     /// Share of positions where two sign sequences agree, among those where

@@ -237,7 +237,7 @@ de la bibliothèque standard ne sont pas spécifiées).
 | Intelligence zéro (Smith et al. 2003) | flux ordre par ordre, à travers le moteur d'appariement | aucun supposé | ordres déposés sur une **fenêtre finie** de prix, pas sur un intervalle semi-infini : le carnet peut se vider, et un côté vide est remplacé par son dernier meilleur prix |
 | Hawkes, noyau exponentiel | instants d'arrivée en secondes | sans objet | **univarié** seulement ; pas encore un flux d'événements |
 | Queue-reactive (Huang, Lehalle & Rosenbaum 2015), modèles I et III | flux **agrégé** (`Level`, `Trade`) | **gros tick** | une seule taille d'événement pour toutes les files (l'article en a une par file) ; tailles de file bornées par la longueur des tables d'intensité |
-| Roll, Kyle (une période), Glosten-Milgrom | transactions pour Roll ; tableaux de nombres pour les deux autres | sans objet | aucun |
+| Roll, Kyle (une période), Glosten-Milgrom | transactions pour Roll ; tableaux de nombres pour les deux autres | sans objet | aucun pour Roll et Kyle ; Glosten-Milgrom : the two-value version of O'Hara (1995) |
 
 **Pourquoi ces écarts.** La fenêtre finie est ce qui rend l'intelligence zéro
 simulable ; elle ne change pas la profondeur loin du meilleur prix, que le
@@ -253,12 +253,14 @@ il s'écrira là, avec son besoin.
   Pollett (2015) ; intensité moyenne dans Bacry, Mastromatteo & Muzy (2015) ;
   modèle et profondeur asymptotique dans Smith et al. (2003) ; modèles I et
   III et loi invariante dans Huang, Lehalle & Rosenbaum (2015).
-- **Non relues** : Roll (1984), Kyle (1985) et Glosten & Milgrom (1985), dont
-  les articles ne sont pas en accès libre. Leurs formules sont dérivées dans
-  les commentaires de `sim/toy_models.hpp` et vérifiées par simulation ;
-  aucun numéro d'équation n'est cité. Même chose pour Ogata (1981), lu à
-  travers Laub et al. À relire dans les originaux quand ils seront
-  disponibles.
+- Re-read on 2026-12-27 (issue #16): Roll (1984, eq. 1) and Kyle (1985,
+  section 2, eq. 2.6 and 2.8). Both match the code. Kyle's theorem 1 prints
+  $\lambda = 2(\sigma_u^2/\Sigma_0)^{-1/2}$; his own equations give
+  $\frac{1}{2}(\Sigma_0/\sigma_u^2)^{1/2}$, which is what the code uses. The page
+  image was checked: the misprint is in the article.
+- **Still not read**: Glosten & Milgrom (1985), whose two-value example is taken
+  from O'Hara (1995, section 3.3), a simple version of their model; and Ogata
+  (1981), read through Laub et al. No open copy could be opened.
 
 **Déterminisme.** Une graine donne partout les mêmes entiers. Les tirages en
 virgule flottante passent par `std::log`, `std::sqrt` et `std::cos` : ils sont
@@ -315,7 +317,8 @@ signes (Bouchaud et al. 2004, éq. 3 et 6) ; biais de la variance réalisée et
 estimateur à deux échelles (Zhang, Mykland & Aït-Sahalia 2005, éq. 5, 34, 55,
 64). **Non relue** : la règle de Lee & Ready (1991), codée telle que la
 décrit le §7.2 du compagnon (règle de cotation puis *tick test*), sans le
-décalage des cotations de l'article d'origine.
+décalage des cotations de l'article d'origine. Roll (1984, eq. 1) was re-read on
+2026-12-27 (ADR-009).
 
 **Écarté.**
 - *Calculer les mesures directement sur le flux d'événements* : chaque mesure
@@ -428,15 +431,20 @@ sur données réelles.
 **Formules.** Relues dans l'article : modèle de propagateur, réponse,
 forme en loi de puissance et exposant critique (Bouchaud et al. 2004, éq. 1,
 12, 17, 22, 23) ; modèle de découpage et exposant de la corrélation (Lillo,
-Mike & Farmer 2005, §II, éq. 16 et 17). **Non relu** : Gatheral (2010), dont
-seul le résumé a pu être lu ; il confirme l'énoncé du §5.5 (décroissance
-exponentielle compatible seulement avec un impact linéaire).
+Mike & Farmer 2005, §II, éq. 16 et 17).
+
+**Updated on 2026-12-27** (issue #16): the model, the cost and the result of
+Gatheral (2010) on exponential decay were read in the author's slides of the same
+title (5 January 2009) and in Schneider & Lillo (arXiv:1612.07742, eq. 1 and 6,
+corollary 3.6). They match the code. The journal text itself was not read.
 
 **Corrigé dans le compagnon.** Le §5.5 illustrait l'arbitrage par « acheter
 vite, revendre lentement ». Avec un impact concave, c'est l'inverse qui
 gagne dans notre modèle : acheter lentement (chaque lot pousse davantage le
 prix) et revendre vite. Le sens dépend de la forme de l'impact ; le §5.5 le
-dit depuis le 12 octobre 2026.
+dit depuis le 12 octobre 2026. Gatheral's slides use the same direction for
+$f(v) = \sqrt{v}$ (accumulate at rate 0.2, liquidate at rate 1), and a test now
+checks that a convex impact reverses it (2026-12-27).
 
 **Écarté.**
 - *Ajuster le propagateur avec le facteur $\ln V$ de l'article* : les

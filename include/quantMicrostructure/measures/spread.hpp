@@ -13,7 +13,8 @@ namespace quantMicrostructure
 
     /// Roll's estimate of the spread from trade prices alone
     /// (docs/companion.md, section 4.1): s = 2 sqrt(-Cov(dp_t, dp_{t-1})),
-    /// derived in sim/toy_models.hpp. Not re-read in Roll (1984).
+    /// from equation (1) of Roll (1984), on price changes and not on returns;
+    /// derived in sim/toy_models.hpp.
     ///
     /// Empty when the covariance is not negative, which happens on real data:
     /// the model assumes independent trade signs, and real ones are
