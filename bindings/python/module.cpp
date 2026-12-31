@@ -21,6 +21,7 @@
 #include "quantMicrostructure/measures/spread.hpp"
 #include "quantMicrostructure/measures/tape.hpp"
 #include "quantMicrostructure/measures/volatility.hpp"
+#include "quantMicrostructure/mm/maker_session.hpp"
 #include "quantMicrostructure/mm/market_maker.hpp"
 #include "quantMicrostructure/mm/quoting.hpp"
 #include "quantMicrostructure/replay/backtest.hpp"
@@ -1206,6 +1207,144 @@ namespace
             "market.");
     }
 
+    double orNan(const std::optional<double> &x)
+    {
+        return x ? *x : std::numeric_limits<double>::quiet_NaN();
+    }
+
+    void pushRecords(const py::bytes &records, const std::function<void(const Event &)> &push)
+    {
+        const std::string_view data = records;
+        if (data.size() % EventRecordSize != 0)
+        {
+            throw std::invalid_argument("push_records: not a whole number of records");
+        }
+        const py::gil_scoped_release release;
+        for (std::size_t i = 0; i < data.size(); i += EventRecordSize)
+        {
+            push(decodeRecord(data.data() + i));
+        }
+    }
+
+    py::dict makerSnapshot(const MakerSession &s)
+    {
+        const BacktestResult &account = s.result();
+        const MakerPnl pnl = s.pnl();
+        const auto price = [](const MarketMaker::Working &w) -> py::object
+        { return w.id == 0 ? py::object(py::none()) : py::object(py::int_(w.price)); };
+        py::dict out;
+        out["ts"] = s.now();
+        out["bid"] = price(s.bid());
+        out["ask"] = price(s.ask());
+        out["bid_qty"] = s.bid().remaining;
+        out["ask_qty"] = s.ask().remaining;
+        out["mid"] = account.mark;
+        out["position"] = account.position;
+        out["cash"] = account.cash;
+        out["pnl"] = pnl.total;
+        out["spread"] = pnl.spread;
+        out["inventory"] = pnl.inventory;
+        out["fees"] = pnl.fees;
+        out["fills"] = s.fills().size();
+        out["orders_sent"] = account.orders_sent;
+        out["cancels_sent"] = account.cancels_sent;
+        out["post_only_rejected"] = account.post_only_rejected;
+        out["holes"] = s.holes();
+        out["unknown_seconds"] = static_cast<double>(s.unknown()) / NanosPerSecond;
+        return out;
+    }
+
+    py::dict makerFills(const MakerSession &s, std::size_t since, std::size_t horizons)
+    {
+        const auto &all = s.fills();
+        const std::vector<MakerFill> some(all.begin() + static_cast<std::ptrdiff_t>(std::min(since, all.size())), all.end());
+        std::vector<Fill> fills;
+        for (const MakerFill &f : some)
+        {
+            fills.push_back(f.fill);
+        }
+        py::dict out = fillsDict(fills);
+        out["mid_before"] = column<double>(some, [](const MakerFill &f)
+                                           { return orNan(f.mid_before); });
+        py::list markout;
+        for (std::size_t h = 0; h < horizons; ++h)
+        {
+            markout.append(column<double>(some, [h](const MakerFill &f)
+                                          {
+                                              const double sign = f.fill.side == Side::Buy ? 1.0 : -1.0;
+                                              return sign * (orNan(f.mid_after[h]) - static_cast<double>(f.fill.price)); }));
+        }
+        out["markouts"] = markout;
+        return out;
+    }
+
+    void bindMakerSession(py::module_ &m)
+    {
+        py::class_<MakerSession>(m, "MakerSession",
+                                 "The market maker of `market_maker_replay` on an 'l3' stream fed block after\n"
+                                 "block, readable at any time. How the stream is cut changes nothing. Prices\n"
+                                 "in ticks, quantities in lots, times in ns, money in ticks x lots.")
+            .def(py::init(
+                     [](Quantity order_size, Quantity inventory_limit, double latency, double maker_fee, const DoubleArray &markout_horizons, bool skew)
+                     {
+                         MakerSessionConfig config;
+                         config.maker = MarketMakerConfig{order_size, inventory_limit};
+                         config.backtest.latency = nanos(latency);
+                         config.backtest.fees.maker = maker_fee;
+                         config.skew = skew;
+                         for (const double seconds : view(markout_horizons))
+                         {
+                             config.horizons.push_back(nanos(seconds));
+                         }
+                         return std::make_unique<MakerSession>(config);
+                     }),
+                 py::arg("order_size"), py::arg("inventory_limit"), py::arg("latency"), py::arg("maker_fee"), py::arg("markout_horizons"), py::arg("skew") = true,
+                 "`latency` and `markout_horizons` in seconds, `maker_fee` as a fraction of the\n"
+                 "notional. Quotes nothing until `schedule`.")
+            .def(
+                "schedule",
+                [](MakerSession &s, Timestamp at, double sigma, double gamma, double k, double A)
+                { s.schedule(at, QuotingParams{sigma, gamma, k, A}); },
+                py::arg("at"), py::arg("sigma"), py::arg("gamma"), py::arg("k"), py::arg("A"),
+                "From the first event at or after `at` (ns), quotes with these parameters:\n"
+                "sigma in ticks per square root of a second, gamma per tick and per order, k\n"
+                "per tick, A per second and per side.")
+            .def(
+                "stop", [](MakerSession &s, Timestamp at)
+                { s.schedule(at, std::nullopt); },
+                py::arg("at"), "From the first event at or after `at` (ns), quotes nothing.")
+            .def(
+                "push_records", [](MakerSession &s, const py::bytes &records)
+                { pushRecords(records, [&s](const Event &event)
+                              { s.push(event); }); },
+                py::arg("records"), "Whole records of an event file, without its header.")
+            .def(
+                "push_stream",
+                [](MakerSession &s, const EventStream &stream)
+                {
+                    if (stream.kind != StreamKind::OrderByOrder)
+                    {
+                        throw std::invalid_argument("push_stream: an 'l3' stream is expected");
+                    }
+                    for (const Event &event : stream.events)
+                    {
+                        s.push(event);
+                    }
+                },
+                py::arg("stream"), "The events of a stream, a simulated one for instance.")
+            .def("finish", &MakerSession::finish, "The stream is over: settles the markouts that end at its last event.")
+            .def("snapshot", &makerSnapshot,
+                 "The account and the quotes as of the last event: pnl = spread + inventory -\n"
+                 "fees. `bid` and `ask` are None when nothing is quoted on that side.")
+            .def(
+                "fills", [](const MakerSession &s, std::size_t since)
+                { return makerFills(s, since, s.horizons().size()); },
+                py::arg("since") = 0,
+                "The fills from the `since`-th on: arrays, with the mid just before each and,\n"
+                "per horizon, sign x (mid that much later - price), NaN while it is unknown\n"
+                "or if it falls in a hole of the recording.");
+    }
+
     void bindCalibration(py::module_ &m)
     {
         py::class_<DayReducer>(m, "DayReducer",
@@ -1217,18 +1356,8 @@ namespace
             .def(
                 "push_records",
                 [](DayReducer &r, const py::bytes &records)
-                {
-                    const std::string_view data = records;
-                    if (data.size() % EventRecordSize != 0)
-                    {
-                        throw std::invalid_argument("push_records: not a whole number of records");
-                    }
-                    const py::gil_scoped_release release;
-                    for (std::size_t i = 0; i < data.size(); i += EventRecordSize)
-                    {
-                        r.push(decodeRecord(data.data() + i));
-                    }
-                },
+                { pushRecords(records, [&r](const Event &event)
+                              { r.push(event); }); },
                 py::arg("records"), "Whole records of an event file, without its header.")
             .def(
                 "push_stream",
@@ -1329,5 +1458,6 @@ PYBIND11_MODULE(_core, m)
     bindImpact(m);
     bindExecution(m);
     bindMarketMaking(m);
+    bindMakerSession(m);
     bindCalibration(m);
 }

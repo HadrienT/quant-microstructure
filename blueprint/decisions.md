@@ -565,8 +565,8 @@ tout de suite et notifiées une fois le carnet à jour (test
 `Replay.FillIsReportedWithTheBookUpToDate`). Cela complète l'ADR-011.
 
 **Limites.**
-- Pas d'ordre « post-only » : sous latence, une cotation peut arriver dans un
-  carnet qui a bougé et s'exécuter en preneur.
+- (Lifted by ADR-017.) Pas d'ordre « post-only » : sous latence, une cotation
+  peut arriver dans un carnet qui a bougé et s'exécuter en preneur.
 - Le teneur de marché ne regarde que le prix milieu et son inventaire : pas
   de signal de déséquilibre, pas de gestion de sa place dans la file.
 
@@ -788,3 +788,82 @@ gives $2.55 to $2.89; from the mid, as the models define it, $2.17 to $2.49.
   several megabytes a day. To reopen if a study needs it.
 - *Fitting a law with a distance and a volatility term*: worth doing, but it is
   a study, not a daily reduction. The hourly rows are enough to start it.
+
+---
+
+## ADR-017 — The market maker on recorded days: what was fixed, the session, the protocol
+
+**Decision** (31 December 2026, issues #30 and #31).
+
+**Fixed first.**
+
+- **The inventory is counted in orders.** The q of Guéant, Lehalle &
+  Fernandez-Tapia counts orders of unit size; the policy was given lots. On
+  Bitstamp a lot is 1e-8 coin, so one fill of 0.01 coin gave q = 1,000,000.
+  `glftPolicy` divides by the order size; gamma is then **per tick and per
+  order**. A test replays the same market with lots a million times smaller and
+  finds the same fills.
+- **The quotes are post-only** (`Gateway::submitPostOnly`): an order that would
+  trade on arrival is refused as a whole, counted (`post_only_rejected`), and the
+  market maker quotes again.
+- **A snapshot is not a market.** After a `Clear` the book comes back one order
+  at a time, all received at the same instant. Until it is complete the
+  strategy is not called and the mark does not move; it used to quote around
+  the first two orders of the snapshot.
+
+**Units, checked.** The calibration (ADR-016) gives sigma in ticks per square
+root of a second, A per second and per side, k per tick: what
+`glftApproximateQuotes` expects, with gamma per tick.
+
+**The session** (#31). `ReplaySession` takes the stream event after event and
+`runReplay` is built on it. `MakerSession` adds the market maker, its account
+and its markouts, without the tape of the day: the mid just before a fill and
+the mid at each horizon are read as the stream goes. Same fills, same P&L and
+same markouts as the replay of the whole, however the stream is cut (tests).
+One difference on purpose: a markout that ends inside a hole of the recording is
+unknown, where the tape gives the last mid before the hole. Parameters are
+scheduled at a time of the stream, so that a change does not depend on the cuts.
+
+### Protocol of the study, written before any result
+
+Nothing had been computed on a recorded day when this was committed.
+
+**Question.** With parameters known the evening before, does this market maker
+earn anything on BTC/USD before fees, and after? What do its fills cost it
+afterwards?
+
+**Days.** Every recorded day from 17 to 30 December 2026 whose events are still
+on the disk. None is left out for its result, nor for its holes, which are
+reported. A day whose previous day has no calibration is not run, and is named.
+
+**Parameters** of day D: sigma at 60 s, A and k of the whole day D-1, constant
+over the day. sigma at 60 s because a position is held for minutes, not
+milliseconds. A day starts and ends flat: what is held at midnight UTC is
+valued at the mid.
+
+**Base configuration**: gamma 1e-5 per tick and per order, orders of 0.01 coin, at
+most 0.1 coin held, 100 ms from decision to venue, with skew.
+**One change at a time**: gamma 1e-6 and 1e-4; latency 20 and 500 ms; orders of
+0.001 and 0.1 coin (limit of ten orders); no skew. No other configuration is run
+to look for a better one.
+
+**Fees.** The quotes ignore them; they are the traded notional times a rate, so
+one run gives them for any rate. Shown at 0.3 % per fill, the base maker rate
+that secondary sources give for Bitstamp in December 2026; **to be confirmed on
+the venue's own schedule**, which could not be read by an automated reader. The
+break-even fee is given beside it.
+
+**Main measures**, on the base configuration: the mean P&L per day before fees,
+and the markout at 10 s per coin traded. Then the P&L after fees, the split into
+spread and inventory, the markouts at 1 and 60 s, the number of fills, of refused
+orders and of orders sent, the largest inventory. Intervals at 95 % by
+resampling whole days. Fourteen days are few: an interval that holds zero is read
+as "not known", not as "nothing".
+
+**What would be a result.** A loss is one. The other configurations say what the
+base result depends on; they do not replace it.
+
+**Limits known in advance.** Nobody reacts to our orders, which in a real market
+would be seen and undercut; hidden orders are not seen; one venue, two weeks; the
+recorded times are cut to the millisecond, so a latency of a few milliseconds
+means nothing here.

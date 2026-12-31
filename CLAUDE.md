@@ -30,6 +30,7 @@ work package.
 | M7 — Execution | delivered: `execution/` (discrete Almgren-Chriss, TWAP, VWAP, POV, schedule executor in the backtest, implementation shortfall). Limits: ADR-013 |
 | M8 — Market making | delivered: `mm/` (Avellaneda-Stoikov, exact and approximate Guéant-Lehalle-Fernandez-Tapia, market maker for the backtest, P&L decomposition, markouts). What the result is worth: ADR-014 |
 | M1 — Capture | **running, in `data-ingest`**: Bitstamp BTC/USD. Raw events in fixed-size binary files, in the format of ADR-007; catalogue and aggregates computed from the files (ADR-015). It unblocks everything else: measures, calibration, backtest on data |
+| Paper market maker | in progress: `ReplaySession` (`replay/`) and `MakerSession` (`mm/`), fed block after block, in Python with `quantmicrostructure.market_maker`; the study on recorded days (`scripts/market_maker_study.py`), its protocol and its results: ADR-017 |
 | Daily calibration | delivered: `calibration/` (streaming reducer) and `quantmicrostructure.calibration` (estimators, `qm-calibrate-day`), scheduled by `data-ingest`; definitions, validation and limits: ADR-016. Results of the first days: [`calibration/`](calibration/) |
 
 Three findings not to forget, recorded in the ADRs and issues: the square-root law is not
@@ -113,6 +114,7 @@ touching two repositories means one issue in each, referencing each other.
 | `scripts/bench.sh` | Builds (preset `bench`, into `build-bench/`) and runs the benchmark; arguments go to google-benchmark, for example `--benchmark_filter=...` |
 | `scripts/build_wheel.sh` | `quantmicrostructure` wheel in `dist/` (without vcpkg: the library has no third-party dependency) |
 | `python scripts/validate_calibration.py` | Bias and interval coverage of the daily calibration on simulated days. **Rerun it, and update ADR-016, when an estimator changes** |
+| `python scripts/market_maker_study.py run FILES... --calibration DIR --out DIR` | The market maker on recorded days (ADR-017); `report DIR` prints its tables. About three minutes and one core per day |
 | `pytest` | Python tests, on the wheel installed in the current environment (rebuild and reinstall it after a C++ change: `uv pip install --force-reinstall dist/*.whl`) |
 | `pre-commit run --all-files` | `clang-format` 18 and `black` |
 

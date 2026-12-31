@@ -73,11 +73,11 @@ namespace quantMicrostructure
         }
         const double mid = view.quote.mid();
         const Quotes quotes = policy_(view.position, view.now);
-        // Whole ticks, away from the mid, and never through the book.
-        const Price bid = std::min(static_cast<Price>(std::floor(mid - quotes.bid)), view.quote.ask - 1);
-        const Price ask = std::max(static_cast<Price>(std::ceil(mid + quotes.ask)), view.quote.bid + 1);
         const bool may_buy = std::isfinite(quotes.bid) && view.position + config_.order_size <= config_.inventory_limit;
         const bool may_sell = std::isfinite(quotes.ask) && view.position - config_.order_size >= -config_.inventory_limit;
+        // Whole ticks, away from the mid, and never through the book.
+        const Price bid = may_buy ? std::min(static_cast<Price>(std::floor(mid - quotes.bid)), view.quote.ask - 1) : 0;
+        const Price ask = may_sell ? std::max(static_cast<Price>(std::ceil(mid + quotes.ask)), view.quote.bid + 1) : 0;
         update(bid_, Side::Buy, may_buy, bid, gateway);
         update(ask_, Side::Sell, may_sell, ask, gateway);
     }

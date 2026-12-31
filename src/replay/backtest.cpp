@@ -7,6 +7,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -22,6 +23,15 @@ namespace quantMicrostructure
     void Strategy::onReject(OrderId, const MarketView &, Gateway &)
     {
     }
+
+    class ReplaySession::Impl
+    {
+      public:
+        virtual ~Impl() = default;
+        virtual void push(const Event &event) = 0;
+        virtual Quote quote() const = 0;
+        virtual const BacktestResult &account() = 0;
+    };
 
     namespace
     {
@@ -160,10 +170,10 @@ namespace quantMicrostructure
                 rejected_.clear();
             }
 
-            BacktestResult finish()
+            const BacktestResult &valued()
             {
                 result_.pnl = result_.cash + static_cast<double>(result_.position) * result_.mark - result_.fees;
-                return std::move(result_);
+                return result_;
             }
 
             Strategy &strategy_;
@@ -209,7 +219,7 @@ namespace quantMicrostructure
         };
 
         template <typename Book>
-        class Replay : public Session
+        class Replay : public Session, public ReplaySession::Impl
         {
           public:
             Replay(Strategy &strategy, const BacktestConfig &config)
@@ -217,46 +227,44 @@ namespace quantMicrostructure
             {
             }
 
-            BacktestResult run(std::span<const Event> events)
+            void push(const Event &event) override
             {
-                for (const Event &event : events)
+                if (loading_ && (event.ts_recv != loading_recv_ || (event.type != EventType::Add && event.type != EventType::Level)))
                 {
-                    if (loading_ && (event.ts_recv != loading_recv_ || (event.type != EventType::Add && event.type != EventType::Level)))
-                    {
-                        // The snapshot is complete.
-                        loading_ = false;
-                    }
-                    if (!loading_)
-                    {
-                        // Our orders that arrive by then meet the book as it was.
-                        applyDue(event.ts);
-                    }
-                    if (event.type == EventType::Clear)
-                    {
-                        loading_ = true;
-                        loading_recv_ = event.ts_recv;
-                    }
-                    now_ = event.ts;
-                    onEvent(event);
-                    last_seq_ = event.seq;
-                    if (loading_)
-                    {
-                        // Best prices read off half a book mean nothing.
-                        continue;
-                    }
-                    const Quote top = quote();
-                    seeQuote(top);
-                    report(top);
-                    strategy_.onMarket(view(top), *this);
-                    // With no latency, a decision takes effect at once.
-                    applyDue(now_);
+                    // The snapshot is complete.
+                    loading_ = false;
                 }
-                return finish();
+                if (!loading_)
+                {
+                    // Our orders that arrive by then meet the book as it was.
+                    applyDue(event.ts);
+                }
+                if (event.type == EventType::Clear)
+                {
+                    loading_ = true;
+                    loading_recv_ = event.ts_recv;
+                }
+                now_ = event.ts;
+                onEvent(event);
+                last_seq_ = event.seq;
+                if (loading_)
+                {
+                    // Best prices read off half a book mean nothing.
+                    return;
+                }
+                const Quote top = quote();
+                seeQuote(top);
+                report(top);
+                strategy_.onMarket(view(top), *this);
+                // With no latency, a decision takes effect at once.
+                applyDue(now_);
             }
 
-          private:
-            Quote quote() const { return topOf(book_, now_); }
+            Quote quote() const override { return topOf(book_, now_); }
 
+            const BacktestResult &account() override { return valued(); }
+
+          private:
             void applyDue(Timestamp until)
             {
                 while (!pending_.empty() && pending_.front().arrival <= until)
@@ -551,7 +559,7 @@ namespace quantMicrostructure
                     report(quote());
                 }
                 seeQuote(quote());
-                return finish();
+                return valued();
             }
 
           private:
@@ -636,18 +644,47 @@ namespace quantMicrostructure
 
     } // namespace
 
-    BacktestResult runReplay(std::span<const Event> events, StreamKind kind, Strategy &strategy, const BacktestConfig &config)
+    ReplaySession::ReplaySession(StreamKind kind, Strategy &strategy, const BacktestConfig &config)
     {
         switch (kind)
         {
             case StreamKind::OrderByOrder:
-                return Replay<OrderBook>(strategy, config).run(events);
+                impl_ = std::make_unique<Replay<OrderBook>>(strategy, config);
+                return;
             case StreamKind::Aggregated:
-                return Replay<LevelBook>(strategy, config).run(events);
+                impl_ = std::make_unique<Replay<LevelBook>>(strategy, config);
+                return;
             case StreamKind::TradesOnly:
                 break;
         }
-        throw std::invalid_argument("runReplay: a trades-only stream has no book to trade against");
+        throw std::invalid_argument("replay: a trades-only stream has no book to trade against");
+    }
+
+    ReplaySession::~ReplaySession() = default;
+
+    void ReplaySession::push(const Event &event)
+    {
+        impl_->push(event);
+    }
+
+    Quote ReplaySession::quote() const
+    {
+        return impl_->quote();
+    }
+
+    const BacktestResult &ReplaySession::result() const
+    {
+        return impl_->account();
+    }
+
+    BacktestResult runReplay(std::span<const Event> events, StreamKind kind, Strategy &strategy, const BacktestConfig &config)
+    {
+        ReplaySession session(kind, strategy, config);
+        for (const Event &event : events)
+        {
+            session.push(event);
+        }
+        return session.result();
     }
 
     BacktestResult runSimulation(ZeroIntelligenceSimulator &simulator, Timestamp end, Strategy &strategy, const BacktestConfig &config, std::vector<Event> *record)

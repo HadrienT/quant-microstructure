@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -137,7 +138,8 @@ namespace quantMicrostructure
         bool market_reacts{false};
     };
 
-    /// Runs a strategy against a recorded stream.
+    /// A strategy against a recorded stream, fed event after event: what
+    /// follows a day while it is being recorded, and can be read at any time.
     ///
     /// What is assumed, beyond BacktestConfig:
     /// - Nobody reacts to our orders, and they leave the recorded book as it
@@ -163,7 +165,37 @@ namespace quantMicrostructure
     /// No future (principle 6): a decision or a fill at time t depends only on
     /// the events up to t.
     ///
-    /// Throws std::invalid_argument for a trades-only stream.
+    /// How the stream is cut between calls changes nothing: the state depends on
+    /// the events pushed, not on when they were.
+    class ReplaySession
+    {
+      public:
+        /// The strategy must outlive the session. Throws std::invalid_argument
+        /// for a trades-only stream or a negative latency.
+        ReplaySession(StreamKind kind, Strategy &strategy, const BacktestConfig &config);
+        ~ReplaySession();
+        ReplaySession(const ReplaySession &) = delete;
+        ReplaySession &operator=(const ReplaySession &) = delete;
+
+        /// The next event of the stream. Throws std::invalid_argument if it does
+        /// not follow from those before it; the session is then of no use.
+        void push(const Event &event);
+
+        /// The best prices of the recorded book as it is now, which is half a
+        /// book while a snapshot loads.
+        Quote quote() const;
+
+        /// The account up to the last event. The reference stays valid, and
+        /// changes with the next push.
+        const BacktestResult &result() const;
+
+        class Impl;
+
+      private:
+        std::unique_ptr<Impl> impl_;
+    };
+
+    /// Pushes a whole stream through a ReplaySession.
     BacktestResult runReplay(std::span<const Event> events, StreamKind kind, Strategy &strategy, const BacktestConfig &config);
 
     /// Runs a strategy inside a zero-intelligence simulator until `end`. Our

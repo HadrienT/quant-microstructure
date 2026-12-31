@@ -25,7 +25,7 @@ namespace quantMicrostructure
     };
 
     /// The distances, in ticks, at which to quote given the inventory in lots
-    /// and the time in nanoseconds.
+    /// and the time in nanoseconds. An infinite distance is no quote.
     using TickQuotePolicy = std::function<Quotes(Quantity inventory, Timestamp now)>;
 
     /// The stationary quotes of Guéant, Lehalle & Fernandez-Tapia
@@ -53,14 +53,21 @@ namespace quantMicrostructure
         void onFill(const Fill &fill, const MarketView &view, Gateway &gateway) override;
         void onReject(OrderId order, const MarketView &view, Gateway &gateway) override;
 
-      private:
+        /// A quote as decided: it reaches the venue `latency` later.
         struct Working
         {
+            /// 0 when there is no quote on that side.
             OrderId id{0};
             Price price{0};
             Quantity remaining{0};
+
+            friend bool operator==(const Working &, const Working &) = default;
         };
 
+        const Working &bid() const noexcept { return bid_; }
+        const Working &ask() const noexcept { return ask_; }
+
+      private:
         void requote(const MarketView &view, Gateway &gateway);
         void update(Working &working, Side side, bool wanted, Price price, Gateway &gateway);
 
