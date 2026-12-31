@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -88,10 +89,13 @@ namespace quantMicrostructure
         virtual ~Gateway() = default;
 
         /// Returns the id to cancel the order with, and found in its fills.
-        /// There is no post-only order: a limit order that crosses the book
-        /// when it arrives trades as a taker, which latency makes possible
-        /// even for a strategy that only means to quote.
+        /// A limit order that crosses the book when it arrives trades as a
+        /// taker, which latency makes possible even for a strategy that only
+        /// means to quote: see submitPostOnly.
         virtual OrderId submitLimit(Side side, Price price, Quantity qty) = 0;
+        /// A limit order that only ever rests: if it would trade on arrival,
+        /// the venue refuses the whole of it and Strategy::onReject is called.
+        virtual OrderId submitPostOnly(Side side, Price price, Quantity qty) = 0;
         virtual void submitMarket(Side side, Quantity qty) = 0;
         /// Does nothing if the order is no longer resting when it arrives.
         virtual void cancel(OrderId id) = 0;
@@ -109,6 +113,8 @@ namespace quantMicrostructure
         /// One of our orders traded. The view shows the book once the trade
         /// that filled it has been applied.
         virtual void onFill(const Fill &fill, const MarketView &view, Gateway &gateway);
+        /// A post-only order was refused on arrival: it never rested.
+        virtual void onReject(OrderId order, const MarketView &view, Gateway &gateway);
     };
 
     struct BacktestResult
@@ -124,13 +130,16 @@ namespace quantMicrostructure
         double pnl{};
         std::size_t orders_sent{};
         std::size_t cancels_sent{};
+        /// Post-only orders refused because they would have traded on arrival.
+        std::size_t post_only_rejected{};
         /// The assumptions the figures above rest on.
         BacktestConfig config;
         /// True for a simulation, where the flow reacted to our orders.
         bool market_reacts{false};
     };
 
-    /// Runs a strategy against a recorded stream.
+    /// A strategy against a recorded stream, fed event after event: what
+    /// follows a day while it is being recorded, and can be read at any time.
     ///
     /// What is assumed, beyond BacktestConfig:
     /// - Nobody reacts to our orders, and they leave the recorded book as it
@@ -147,12 +156,46 @@ namespace quantMicrostructure
     /// - After a Clear event (a gap in the feed, then a snapshot) our resting
     ///   orders lose their place: they go behind what the snapshot shows at
     ///   their price.
+    /// - While that snapshot loads (the events received at the same time as the
+    ///   Clear) the book is incomplete: the strategy is not called, nothing
+    ///   arrives and the mark does not move. It sees the market again with the
+    ///   first event that follows.
     /// - Actions that would arrive after the last event are dropped.
     ///
     /// No future (principle 6): a decision or a fill at time t depends only on
     /// the events up to t.
     ///
-    /// Throws std::invalid_argument for a trades-only stream.
+    /// How the stream is cut between calls changes nothing: the state depends on
+    /// the events pushed, not on when they were.
+    class ReplaySession
+    {
+      public:
+        /// The strategy must outlive the session. Throws std::invalid_argument
+        /// for a trades-only stream or a negative latency.
+        ReplaySession(StreamKind kind, Strategy &strategy, const BacktestConfig &config);
+        ~ReplaySession();
+        ReplaySession(const ReplaySession &) = delete;
+        ReplaySession &operator=(const ReplaySession &) = delete;
+
+        /// The next event of the stream. Throws std::invalid_argument if it does
+        /// not follow from those before it; the session is then of no use.
+        void push(const Event &event);
+
+        /// The best prices of the recorded book as it is now, which is half a
+        /// book while a snapshot loads.
+        Quote quote() const;
+
+        /// The account up to the last event. The reference stays valid, and
+        /// changes with the next push.
+        const BacktestResult &result() const;
+
+        class Impl;
+
+      private:
+        std::unique_ptr<Impl> impl_;
+    };
+
+    /// Pushes a whole stream through a ReplaySession.
     BacktestResult runReplay(std::span<const Event> events, StreamKind kind, Strategy &strategy, const BacktestConfig &config);
 
     /// Runs a strategy inside a zero-intelligence simulator until `end`. Our

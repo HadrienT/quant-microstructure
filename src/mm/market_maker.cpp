@@ -8,6 +8,17 @@
 namespace quantMicrostructure
 {
 
+    TickQuotePolicy glftPolicy(const QuotingParams &params, Quantity order_size, bool skew)
+    {
+        if (order_size <= 0)
+        {
+            throw std::invalid_argument("glftPolicy: the order size must be positive");
+        }
+        const double unit = static_cast<double>(order_size);
+        return [params, unit, skew](Quantity inventory, Timestamp)
+        { return glftApproximateQuotes(skew ? static_cast<double>(inventory) / unit : 0.0, params); };
+    }
+
     MarketMaker::MarketMaker(TickQuotePolicy policy, const MarketMakerConfig &config)
         : policy_(std::move(policy)),
           config_(config)
@@ -39,6 +50,18 @@ namespace quantMicrostructure
         requote(view, gateway);
     }
 
+    void MarketMaker::onReject(OrderId order, const MarketView &view, Gateway &gateway)
+    {
+        for (Working *working : {&bid_, &ask_})
+        {
+            if (working->id == order)
+            {
+                *working = Working{};
+            }
+        }
+        requote(view, gateway);
+    }
+
     void MarketMaker::requote(const MarketView &view, Gateway &gateway)
     {
         if (!view.quote.twoSided())
@@ -50,11 +73,11 @@ namespace quantMicrostructure
         }
         const double mid = view.quote.mid();
         const Quotes quotes = policy_(view.position, view.now);
-        // Whole ticks, away from the mid, and never through the book.
-        const Price bid = std::min(static_cast<Price>(std::floor(mid - quotes.bid)), view.quote.ask - 1);
-        const Price ask = std::max(static_cast<Price>(std::ceil(mid + quotes.ask)), view.quote.bid + 1);
         const bool may_buy = std::isfinite(quotes.bid) && view.position + config_.order_size <= config_.inventory_limit;
         const bool may_sell = std::isfinite(quotes.ask) && view.position - config_.order_size >= -config_.inventory_limit;
+        // Whole ticks, away from the mid, and never through the book.
+        const Price bid = may_buy ? std::min(static_cast<Price>(std::floor(mid - quotes.bid)), view.quote.ask - 1) : 0;
+        const Price ask = may_sell ? std::max(static_cast<Price>(std::ceil(mid + quotes.ask)), view.quote.bid + 1) : 0;
         update(bid_, Side::Buy, may_buy, bid, gateway);
         update(ask_, Side::Sell, may_sell, ask, gateway);
     }
@@ -68,7 +91,7 @@ namespace quantMicrostructure
         }
         if (wanted && working.id == 0)
         {
-            working.id = gateway.submitLimit(side, price, config_.order_size);
+            working.id = gateway.submitPostOnly(side, price, config_.order_size);
             working.price = price;
             working.remaining = config_.order_size;
         }

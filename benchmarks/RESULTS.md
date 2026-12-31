@@ -27,6 +27,14 @@ across repetitions is in the last column.
 | `orderBookReplay` | Order-by-order events applied to an `OrderBook` | 12.4 M events/s | 3.6 % |
 | `levelBookReplay` | Aggregated events applied to a `LevelBook` | 37.2 M events/s | 3.9 % |
 
+## A recorded day
+
+The market maker (`MakerSession`) on 18 December 2026, 35,676,758 order-by-order
+events, eight configurations side by side in one process: 155 s from file to result,
+72 MB at most. That is **about 0.54 µs per event and per configuration**, reading, fills and
+markouts included: one configuration takes some 20 s for a day, or 0.02 % of the day it
+follows. Measured once, on the shared server, during the study of ADR-017.
+
 ## The flow
 
 One million commands from `makeFlow(1'000'000, seed 2026, target 5'000)`

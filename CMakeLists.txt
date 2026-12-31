@@ -59,6 +59,7 @@ add_library(quantMicrostructure
   src/execution/tca.cpp
   src/mm/quoting.cpp
   src/mm/market_maker.cpp
+  src/mm/maker_session.cpp
   src/calibration/day_reducer.cpp
 )
 
