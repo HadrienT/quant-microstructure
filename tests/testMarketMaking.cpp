@@ -417,12 +417,10 @@ namespace quantMicrostructure
                 takers += fill.maker ? 0 : 1;
             }
             // Without latency a quote never crosses the book it was decided
-            // on. With latency the book has moved by the time it arrives, and
-            // it can: there is no post-only order.
-            if (latency == 0)
-            {
-                EXPECT_EQ(takers, 0u);
-            }
+            // on. With latency the book has moved by the time it arrives: the
+            // quote is refused, never a taker.
+            EXPECT_EQ(takers, 0u);
+            EXPECT_EQ(result.post_only_rejected > 0, latency > 0);
             return result;
         };
         const BacktestResult base = run(0, QueueModel::Pessimistic);
@@ -432,6 +430,47 @@ namespace quantMicrostructure
         EXPECT_NE(base.fills.size(), pro_rata.fills.size());
         EXPECT_NE(base.fills.size(), slow.fills.size());
         EXPECT_NE(base.pnl, slow.pnl);
+    }
+
+    // What a lot is worth is a convention of the feed (1e-8 coin on Bitstamp):
+    // the same market with lots a million times smaller, and the same order in
+    // coins, gives the same quotes, the same fills and the same P&L.
+    TEST(MarketMaker, QuotesDoNotDependOnTheLot)
+    {
+        constexpr Quantity Scale = 1'000'000;
+        ZeroIntelligenceSimulator sim(market(), 11);
+        std::vector<Event> events;
+        sim.runUntil(900 * Second, events);
+        std::vector<Event> scaled = events;
+        for (Event &event : scaled)
+        {
+            event.qty *= Scale;
+        }
+        BacktestConfig config;
+        config.latency = Second / 10;
+        config.fees.maker = 0.0001;
+        const auto run = [&](const std::vector<Event> &stream, Quantity unit)
+        {
+            MarketMaker maker(glftPolicy(TickScale, unit), MarketMakerConfig{unit, 5 * unit});
+            return runReplay(stream, StreamKind::OrderByOrder, maker, config);
+        };
+        const BacktestResult small = run(events, 1);
+        const BacktestResult large = run(scaled, Scale);
+        ASSERT_GT(small.fills.size(), 20u);
+        ASSERT_EQ(small.fills.size(), large.fills.size());
+        for (std::size_t i = 0; i < small.fills.size(); ++i)
+        {
+            Fill expected = small.fills[i];
+            expected.qty *= Scale;
+            EXPECT_EQ(large.fills[i], expected);
+        }
+        EXPECT_NEAR(large.pnl / static_cast<double>(Scale), small.pnl, 1e-6);
+
+        // One order held moves the quotes by one step, whatever its size.
+        const Quotes one = glftApproximateQuotes(1.0, TickScale);
+        EXPECT_DOUBLE_EQ(glftPolicy(TickScale, Scale)(Scale, 0).bid, one.bid);
+        EXPECT_DOUBLE_EQ(glftPolicy(TickScale, Scale, false)(Scale, 0).bid, glftApproximateQuotes(0.0, TickScale).bid);
+        EXPECT_THROW(glftPolicy(TickScale, 0), std::invalid_argument);
     }
 
 } // namespace quantMicrostructure

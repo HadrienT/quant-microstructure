@@ -8,6 +8,17 @@
 namespace quantMicrostructure
 {
 
+    TickQuotePolicy glftPolicy(const QuotingParams &params, Quantity order_size, bool skew)
+    {
+        if (order_size <= 0)
+        {
+            throw std::invalid_argument("glftPolicy: the order size must be positive");
+        }
+        const double unit = static_cast<double>(order_size);
+        return [params, unit, skew](Quantity inventory, Timestamp)
+        { return glftApproximateQuotes(skew ? static_cast<double>(inventory) / unit : 0.0, params); };
+    }
+
     MarketMaker::MarketMaker(TickQuotePolicy policy, const MarketMakerConfig &config)
         : policy_(std::move(policy)),
           config_(config)
@@ -34,6 +45,18 @@ namespace quantMicrostructure
                 {
                     *working = Working{};
                 }
+            }
+        }
+        requote(view, gateway);
+    }
+
+    void MarketMaker::onReject(OrderId order, const MarketView &view, Gateway &gateway)
+    {
+        for (Working *working : {&bid_, &ask_})
+        {
+            if (working->id == order)
+            {
+                *working = Working{};
             }
         }
         requote(view, gateway);
@@ -68,7 +91,7 @@ namespace quantMicrostructure
         }
         if (wanted && working.id == 0)
         {
-            working.id = gateway.submitLimit(side, price, config_.order_size);
+            working.id = gateway.submitPostOnly(side, price, config_.order_size);
             working.price = price;
             working.remaining = config_.order_size;
         }

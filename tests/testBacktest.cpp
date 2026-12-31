@@ -338,6 +338,97 @@ namespace quantMicrostructure
         EXPECT_DOUBLE_EQ(result.pnl, result.cash + 5 * result.mark - result.fees);
     }
 
+    // A post-only order rests, or is refused as a whole when it would trade on
+    // arrival: the ask at 101 is gone for the second one, not for the first.
+    TEST(Replay, PostOnlyOrderNeverTakes)
+    {
+        const std::vector<Event> events = handMarket([](MatchingEngine &engine, std::vector<Event> &out)
+                                                     {
+                                                         engine.submitLimit(1, Side::Sell, 101, 3, 10, out);
+                                                         engine.submitLimit(2, Side::Sell, 102, 4, 20, out);
+                                                         engine.submitLimit(3, Side::Buy, 99, 5, 30, out);
+                                                         engine.cancel(1, 40, out);
+                                                         engine.submitMarket(Side::Sell, 2, 50, out); });
+        class Quoter : public Strategy
+        {
+          public:
+            void onMarket(const MarketView &view, Gateway &gateway) override
+            {
+                if (view.now == 30 || view.now == 40)
+                {
+                    sent.push_back(gateway.submitPostOnly(Side::Buy, 101, 5));
+                }
+            }
+            void onReject(OrderId order, const MarketView &view, Gateway &) override
+            {
+                refused.push_back(order);
+                EXPECT_EQ(view.quote.ask, 101);
+            }
+            std::vector<OrderId> sent;
+            std::vector<OrderId> refused;
+        };
+        Quoter strategy;
+        const BacktestResult result = runReplay(events, StreamKind::OrderByOrder, strategy, BacktestConfig{});
+        ASSERT_EQ(strategy.sent.size(), 2u);
+        EXPECT_EQ(strategy.refused, std::vector<OrderId>{strategy.sent[0]});
+        EXPECT_EQ(result.post_only_rejected, 1u);
+        ASSERT_EQ(result.fills.size(), 1u);
+        EXPECT_EQ(result.fills[0], (Fill{50, strategy.sent[1], Side::Buy, 101, 2, true}));
+    }
+
+    // A snapshot comes one order at a time, and not best price first: a
+    // strategy that saw it load would quote around prices that never were.
+    TEST(Replay, StrategyDoesNotSeeASnapshotLoad)
+    {
+        std::vector<Event> events;
+        SequenceNumber seq = 0;
+        const auto push = [&](Timestamp ts, EventType type, Side side, Price price, OrderId id)
+        {
+            Event e;
+            e.ts = ts;
+            e.ts_recv = ts;
+            e.seq = ++seq;
+            e.type = type;
+            e.side = side;
+            e.price = price;
+            e.qty = type == EventType::Clear ? 0 : 1;
+            e.order_id = id;
+            events.push_back(e);
+        };
+        const auto snapshot = [&](Timestamp ts, OrderId first)
+        {
+            push(ts, EventType::Clear, Side::Buy, 0, 0);
+            push(ts, EventType::Add, Side::Sell, 150, first);
+            push(ts, EventType::Add, Side::Buy, 50, first + 1);
+            push(ts, EventType::Add, Side::Buy, 100, first + 2);
+            push(ts, EventType::Add, Side::Sell, 102, first + 3);
+        };
+        snapshot(10, 1);
+        push(20, EventType::Add, Side::Buy, 99, 10);
+        snapshot(30, 11);
+        push(40, EventType::Add, Side::Buy, 99, 20);
+        // The recording ends while a book loads: the last known mark stays.
+        push(50, EventType::Clear, Side::Buy, 0, 0);
+        push(50, EventType::Add, Side::Sell, 150, 21);
+        push(50, EventType::Add, Side::Buy, 50, 22);
+
+        class Watcher : public Strategy
+        {
+          public:
+            void onMarket(const MarketView &view, Gateway &) override
+            {
+                seen.push_back(view.now);
+                EXPECT_EQ(view.quote.bid, 100);
+                EXPECT_EQ(view.quote.ask, 102);
+            }
+            std::vector<Timestamp> seen;
+        };
+        Watcher strategy;
+        const BacktestResult result = runReplay(events, StreamKind::OrderByOrder, strategy, BacktestConfig{});
+        EXPECT_EQ(strategy.seen, (std::vector<Timestamp>{20, 40}));
+        EXPECT_DOUBLE_EQ(result.mark, 101.0);
+    }
+
     // Latency: the order meets the book as it is when it arrives, not as it
     // was when it was decided. The ask goes from 101 to 103 at time 100.
     TEST(Replay, LatencyChangesWhatTheOrderMeets)

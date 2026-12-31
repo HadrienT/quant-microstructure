@@ -1045,16 +1045,11 @@ namespace
         out["mark"] = result.mark;
         out["orders_sent"] = result.orders_sent;
         out["cancels_sent"] = result.cancels_sent;
+        out["post_only_rejected"] = result.post_only_rejected;
         out["decomposition"] = decomposition;
         out["markouts"] = markout;
         out["assumptions"] = assumptions;
         return out;
-    }
-
-    TickQuotePolicy stationaryPolicy(const QuotingParams &params, bool skew)
-    {
-        return [params, skew](Quantity inventory, Timestamp)
-        { return glftApproximateQuotes(skew ? static_cast<double>(inventory) : 0.0, params); };
     }
 
     void bindMarketMaking(py::module_ &m)
@@ -1167,7 +1162,7 @@ namespace
                 }
                 config.fees.maker = maker_fee;
                 config.fees.taker = taker_fee;
-                MarketMaker maker(stationaryPolicy(QuotingParams{sigma, gamma, k, A}, skew), MarketMakerConfig{order_size, inventory_limit});
+                MarketMaker maker(glftPolicy(QuotingParams{sigma, gamma, k, A}, order_size, skew), MarketMakerConfig{order_size, inventory_limit});
                 const BacktestResult result = runReplay(stream.events, stream.kind, maker, config);
                 return makerReport(result, buildTape(stream.events, stream.kind), markout_horizons);
             },
@@ -1175,8 +1170,9 @@ namespace
             py::arg("inventory_limit") = 10, py::arg("latency") = 0.0, py::arg("queue_model") = "pessimistic", py::arg("maker_fee") = 0.0,
             py::arg("taker_fee") = 0.0, py::arg("markout_horizons") = std::vector<double>{0.0, 1.0, 10.0},
             "A market maker with stationary (GLFT) quotes against a recorded stream.\n"
-            "Distances are in ticks, time in seconds. The other participants do NOT react\n"
-            "to its orders; the result depends on `latency` and, for an 'l2' stream, on\n"
+            "Distances are in ticks, time in seconds, quantities in lots; gamma is per tick\n"
+            "and per order of `order_size`. The other participants do NOT react to its\n"
+            "post-only orders; the result depends on `latency` and, for an 'l2' stream, on\n"
             "`queue_model`: show it for several values of both.");
 
         m.def(
@@ -1196,7 +1192,7 @@ namespace
                 config.latency = nanos(latency);
                 config.fees.maker = maker_fee;
                 config.fees.taker = taker_fee;
-                MarketMaker maker(stationaryPolicy(QuotingParams{sigma, gamma, k, A}, skew), MarketMakerConfig{order_size, inventory_limit});
+                MarketMaker maker(glftPolicy(QuotingParams{sigma, gamma, k, A}, order_size, skew), MarketMakerConfig{order_size, inventory_limit});
                 const BacktestResult result = runSimulation(sim, nanos(warmup + duration), maker, config, &events);
                 return makerReport(result, buildTape(events, StreamKind::OrderByOrder), markout_horizons);
             },

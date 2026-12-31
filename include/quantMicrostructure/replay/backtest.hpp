@@ -88,10 +88,13 @@ namespace quantMicrostructure
         virtual ~Gateway() = default;
 
         /// Returns the id to cancel the order with, and found in its fills.
-        /// There is no post-only order: a limit order that crosses the book
-        /// when it arrives trades as a taker, which latency makes possible
-        /// even for a strategy that only means to quote.
+        /// A limit order that crosses the book when it arrives trades as a
+        /// taker, which latency makes possible even for a strategy that only
+        /// means to quote: see submitPostOnly.
         virtual OrderId submitLimit(Side side, Price price, Quantity qty) = 0;
+        /// A limit order that only ever rests: if it would trade on arrival,
+        /// the venue refuses the whole of it and Strategy::onReject is called.
+        virtual OrderId submitPostOnly(Side side, Price price, Quantity qty) = 0;
         virtual void submitMarket(Side side, Quantity qty) = 0;
         /// Does nothing if the order is no longer resting when it arrives.
         virtual void cancel(OrderId id) = 0;
@@ -109,6 +112,8 @@ namespace quantMicrostructure
         /// One of our orders traded. The view shows the book once the trade
         /// that filled it has been applied.
         virtual void onFill(const Fill &fill, const MarketView &view, Gateway &gateway);
+        /// A post-only order was refused on arrival: it never rested.
+        virtual void onReject(OrderId order, const MarketView &view, Gateway &gateway);
     };
 
     struct BacktestResult
@@ -124,6 +129,8 @@ namespace quantMicrostructure
         double pnl{};
         std::size_t orders_sent{};
         std::size_t cancels_sent{};
+        /// Post-only orders refused because they would have traded on arrival.
+        std::size_t post_only_rejected{};
         /// The assumptions the figures above rest on.
         BacktestConfig config;
         /// True for a simulation, where the flow reacted to our orders.
@@ -147,6 +154,10 @@ namespace quantMicrostructure
     /// - After a Clear event (a gap in the feed, then a snapshot) our resting
     ///   orders lose their place: they go behind what the snapshot shows at
     ///   their price.
+    /// - While that snapshot loads (the events received at the same time as the
+    ///   Clear) the book is incomplete: the strategy is not called, nothing
+    ///   arrives and the mark does not move. It sees the market again with the
+    ///   first event that follows.
     /// - Actions that would arrive after the last event are dropped.
     ///
     /// No future (principle 6): a decision or a fill at time t depends only on

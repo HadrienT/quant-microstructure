@@ -7,6 +7,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -18,12 +19,17 @@ namespace quantMicrostructure
     {
     }
 
+    void Strategy::onReject(OrderId, const MarketView &, Gateway &)
+    {
+    }
+
     namespace
     {
 
         enum class ActionKind : std::uint8_t
         {
             Limit,
+            PostOnly,
             Market,
             Cancel
         };
@@ -37,6 +43,13 @@ namespace quantMicrostructure
             Price price{};
             Quantity qty{};
         };
+
+        /// Whether a limit order would trade on arrival, given the best price
+        /// of the other side.
+        bool crosses(const Action &action, const std::optional<Price> &other_side)
+        {
+            return other_side && (action.side == Side::Buy ? *other_side <= action.price : *other_side >= action.price);
+        }
 
         template <typename Book>
         Quote topOf(const Book &book, Timestamp ts)
@@ -74,14 +87,12 @@ namespace quantMicrostructure
 
             OrderId submitLimit(Side side, Price price, Quantity qty) override
             {
-                if (qty <= 0)
-                {
-                    throw std::invalid_argument("backtest: order quantity must be positive");
-                }
-                const OrderId id = next_id_++;
-                pending_.push_back(Action{now_ + result_.config.latency, ActionKind::Limit, id, side, price, qty});
-                ++result_.orders_sent;
-                return id;
+                return submit(ActionKind::Limit, side, price, qty);
+            }
+
+            OrderId submitPostOnly(Side side, Price price, Quantity qty) override
+            {
+                return submit(ActionKind::PostOnly, side, price, qty);
             }
 
             void submitMarket(Side side, Quantity qty) override
@@ -126,13 +137,27 @@ namespace quantMicrostructure
                 result_.fills.push_back(Fill{now_, order, side, price, qty, maker});
             }
 
-            void reportFills(const Quote &quote)
+            void recordReject(OrderId order)
+            {
+                ++result_.post_only_rejected;
+                rejected_.push_back(order);
+            }
+
+            /// Tells the strategy what happened to its orders.
+            void report(const Quote &quote)
             {
                 for (; reported_ < result_.fills.size(); ++reported_)
                 {
                     const Fill fill = result_.fills[reported_];
                     strategy_.onFill(fill, view(quote), *this);
                 }
+                // The strategy only queues actions: no order is refused under
+                // this loop.
+                for (const OrderId order : rejected_)
+                {
+                    strategy_.onReject(order, view(quote), *this);
+                }
+                rejected_.clear();
             }
 
             BacktestResult finish()
@@ -148,8 +173,21 @@ namespace quantMicrostructure
             Timestamp now_{};
 
           private:
+            OrderId submit(ActionKind kind, Side side, Price price, Quantity qty)
+            {
+                if (qty <= 0)
+                {
+                    throw std::invalid_argument("backtest: order quantity must be positive");
+                }
+                const OrderId id = next_id_++;
+                pending_.push_back(Action{now_ + result_.config.latency, kind, id, side, price, qty});
+                ++result_.orders_sent;
+                return id;
+            }
+
             OrderId next_id_;
             std::size_t reported_{0};
+            std::vector<OrderId> rejected_;
         };
 
         // ---- Replay of a recorded stream ----
@@ -183,14 +221,33 @@ namespace quantMicrostructure
             {
                 for (const Event &event : events)
                 {
-                    // Our orders that arrive by then meet the book as it was.
-                    applyDue(event.ts);
+                    if (loading_ && (event.ts_recv != loading_recv_ || (event.type != EventType::Add && event.type != EventType::Level)))
+                    {
+                        // The snapshot is complete.
+                        loading_ = false;
+                    }
+                    if (!loading_)
+                    {
+                        // Our orders that arrive by then meet the book as it was.
+                        applyDue(event.ts);
+                    }
+                    if (event.type == EventType::Clear)
+                    {
+                        loading_ = true;
+                        loading_recv_ = event.ts_recv;
+                    }
                     now_ = event.ts;
                     onEvent(event);
                     last_seq_ = event.seq;
-                    seeQuote(quote());
-                    reportFills(quote());
-                    strategy_.onMarket(view(quote()), *this);
+                    if (loading_)
+                    {
+                        // Best prices read off half a book mean nothing.
+                        continue;
+                    }
+                    const Quote top = quote();
+                    seeQuote(top);
+                    report(top);
+                    strategy_.onMarket(view(top), *this);
                     // With no latency, a decision takes effect at once.
                     applyDue(now_);
                 }
@@ -208,7 +265,7 @@ namespace quantMicrostructure
                     pending_.pop_front();
                     now_ = std::max(now_, action.arrival);
                     apply(action);
-                    reportFills(quote());
+                    report(quote());
                 }
             }
 
@@ -220,28 +277,29 @@ namespace quantMicrostructure
                                   { return o.id == action.id; });
                     return;
                 }
+                const bool trades = action.kind == ActionKind::Market || crosses(action, book_.best(opposite(action.side)));
+                if (trades && action.kind == ActionKind::PostOnly)
+                {
+                    recordReject(action.id);
+                    return;
+                }
                 // Trades on arrival against what is displayed on the other
                 // side, best price first.
                 Quantity remaining = action.qty;
-                for (const BookLevel &level : book_.depth(opposite(action.side)))
+                if (trades)
                 {
-                    if (remaining == 0)
+                    for (const BookLevel &level : book_.depth(opposite(action.side)))
                     {
-                        break;
-                    }
-                    if (action.kind == ActionKind::Limit)
-                    {
-                        const bool crosses = action.side == Side::Buy ? level.price <= action.price : level.price >= action.price;
-                        if (!crosses)
+                        if (remaining == 0 || (action.kind != ActionKind::Market && !crosses(action, level.price)))
                         {
                             break;
                         }
+                        const Quantity traded = std::min(remaining, level.qty);
+                        remaining -= traded;
+                        recordFill(action.id, action.side, level.price, traded, false);
                     }
-                    const Quantity traded = std::min(remaining, level.qty);
-                    remaining -= traded;
-                    recordFill(action.id, action.side, level.price, traded, false);
                 }
-                if (action.kind == ActionKind::Limit && remaining > 0)
+                if (action.kind != ActionKind::Market && remaining > 0)
                 {
                     OwnOrder order;
                     order.id = action.id;
@@ -282,6 +340,9 @@ namespace quantMicrostructure
             Book book_;
             std::vector<OwnOrder> own_;
             SequenceNumber last_seq_{};
+            // From a Clear to the end of the snapshot received with it.
+            bool loading_{false};
+            Timestamp loading_recv_{};
             // Order-by-order streams: when each recorded order was added.
             std::unordered_map<OrderId, SequenceNumber> added_;
             // Aggregated streams: volume traded at a level since its last
@@ -476,7 +537,7 @@ namespace quantMicrostructure
                         keep(events);
                         makerFills(events);
                         seeQuote(quote());
-                        reportFills(quote());
+                        report(quote());
                         strategy_.onMarket(view(quote()), *this);
                         continue;
                     }
@@ -487,7 +548,7 @@ namespace quantMicrostructure
                     const Action action = pending_.front();
                     pending_.pop_front();
                     apply(action);
-                    reportFills(quote());
+                    report(quote());
                 }
                 seeQuote(quote());
                 return finish();
@@ -508,8 +569,13 @@ namespace quantMicrostructure
                     }
                     return;
                 }
+                if (action.kind == ActionKind::PostOnly && crosses(action, simulator_.book().best(opposite(action.side))))
+                {
+                    recordReject(action.id);
+                    return;
+                }
                 SubmitResult result;
-                if (action.kind == ActionKind::Limit)
+                if (action.kind != ActionKind::Market)
                 {
                     result = simulator_.submitLimit(action.id, action.side, action.price, action.qty, events);
                     if (result.resting > 0)

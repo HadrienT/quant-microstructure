@@ -28,11 +28,19 @@ namespace quantMicrostructure
     /// and the time in nanoseconds.
     using TickQuotePolicy = std::function<Quotes(Quantity inventory, Timestamp now)>;
 
+    /// The stationary quotes of Guéant, Lehalle & Fernandez-Tapia
+    /// (glftApproximateQuotes), for an inventory in lots. Their q counts orders
+    /// of unit size, so the inventory is divided by `order_size`; gamma is then
+    /// per tick and per order, and the quotes do not depend on what a lot is.
+    /// Without `skew` they are those of an empty inventory, always.
+    TickQuotePolicy glftPolicy(const QuotingParams &params, Quantity order_size, bool skew = true);
+
     /// A market maker for the book-level backtest: one bid and one ask of
     /// `order_size` lots, at the distances the policy gives around the mid
     /// price, moved to whole ticks away from the mid (bid down, ask up) and
-    /// never through the other side of the book: it only ever provides
-    /// liquidity. A quote is cancelled and replaced when its price changes.
+    /// never through the other side of the book. Its orders are post-only: it
+    /// only ever provides liquidity, and quotes again when one is refused. A
+    /// quote is cancelled and replaced when its price changes.
     ///
     /// It quotes around the mid price of the book: the reference price of the
     /// models, which they take as given and as a martingale.
@@ -43,6 +51,7 @@ namespace quantMicrostructure
 
         void onMarket(const MarketView &view, Gateway &gateway) override;
         void onFill(const Fill &fill, const MarketView &view, Gateway &gateway) override;
+        void onReject(OrderId order, const MarketView &view, Gateway &gateway) override;
 
       private:
         struct Working
