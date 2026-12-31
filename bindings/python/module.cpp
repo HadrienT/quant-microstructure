@@ -1238,7 +1238,8 @@ namespace
         out["ask"] = price(s.ask());
         out["bid_qty"] = s.bid().remaining;
         out["ask_qty"] = s.ask().remaining;
-        out["mid"] = account.mark;
+        // No mid before the first two-sided book.
+        out["mid"] = account.mark > 0.0 ? py::object(py::float_(account.mark)) : py::object(py::none());
         out["position"] = account.position;
         out["cash"] = account.cash;
         out["pnl"] = pnl.total;

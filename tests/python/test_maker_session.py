@@ -78,3 +78,7 @@ def test_nothing_is_quoted_without_parameters(records):
     assert state["bid"] is None and state["ask"] is None and state["fills"] == 0
     with pytest.raises(ValueError):
         session.push_records(records[:-1])
+
+
+def test_no_mid_before_the_first_book():
+    assert qm.MakerSession(**SESSION).snapshot()["mid"] is None
