@@ -30,7 +30,7 @@ work package.
 | M7 — Execution | delivered: `execution/` (discrete Almgren-Chriss, TWAP, VWAP, POV, schedule executor in the backtest, implementation shortfall). Limits: ADR-013 |
 | M8 — Market making | delivered: `mm/` (Avellaneda-Stoikov, exact and approximate Guéant-Lehalle-Fernandez-Tapia, market maker for the backtest, P&L decomposition, markouts). What the result is worth: ADR-014 |
 | M1 — Capture | **running, in `data-ingest`**: Bitstamp BTC/USD. Raw events in fixed-size binary files, in the format of ADR-007; catalogue and aggregates computed from the files (ADR-015). It unblocks everything else: measures, calibration, backtest on data |
-| Paper market maker | in progress: `ReplaySession` (`replay/`) and `MakerSession` (`mm/`), fed block after block, in Python with `quantmicrostructure.market_maker`; the study on recorded days (`scripts/market_maker_study.py`), its protocol and its results: ADR-017 |
+| Paper market maker | delivered: `ReplaySession` (`replay/`) and `MakerSession` (`mm/`), fed block after block, in Python with `quantmicrostructure.market_maker`; the study on recorded days (`scripts/market_maker_study.py`), its protocol and its results: ADR-017. It loses every day before fees, by adverse selection; its inventory limit is not a hard one (#33) |
 | Daily calibration | delivered: `calibration/` (streaming reducer) and `quantmicrostructure.calibration` (estimators, `qm-calibrate-day`), scheduled by `data-ingest`; definitions, validation and limits: ADR-016. Results of the first days: [`calibration/`](calibration/) |
 
 Three findings not to forget, recorded in the ADRs and issues: the square-root law is not

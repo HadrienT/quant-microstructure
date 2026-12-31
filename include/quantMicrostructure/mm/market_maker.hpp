@@ -19,8 +19,10 @@ namespace quantMicrostructure
         /// Lots of each quote.
         Quantity order_size{1};
         /// No quote is posted that could take the inventory beyond this, in
-        /// absolute value. With latency, an order being cancelled can still be
-        /// filled, and the inventory can exceed it for a moment.
+        /// absolute value. The test is on the inventory alone: with latency, the
+        /// orders sent before a fill is known can be filled too, and take the
+        /// inventory beyond the limit, where it stays until the other side is
+        /// filled (up to twice the limit on recorded days, ADR-017).
         Quantity inventory_limit{10};
     };
 

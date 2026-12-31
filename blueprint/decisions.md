@@ -867,3 +867,63 @@ base result depends on; they do not replace it.
 would be seen and undercut; hidden orders are not seen; one venue, two weeks; the
 recorded times are cut to the millisecond, so a latency of a few milliseconds
 means nothing here.
+
+### Results (31 December 2026)
+
+Fourteen days, none left out, run once on the server with the library at `96e708b`.
+Tables written by `python scripts/market_maker_study.py report studies/market_maker/btcusd`,
+from the files of that folder. Dollars; intervals at 95 % over days.
+
+**It loses on each of the fourteen days, in each of the eight configurations, before any fee.**
+
+| Base configuration | |
+|---|---|
+| P&L before fees, a day | -148.59 [-186.65, -114.12] |
+| of which spread / inventory | -0.12 / -148.47 |
+| Fees at 0.3 %, a day | 1,544.43 |
+| P&L after fees, a day | -1,693.02 |
+| Markout per coin at 1 s / 10 s / 60 s | -12.11 / **-12.61 [-13.91, -11.48]** / -12.78 |
+| Fee at which it would break even | -2.9 bp: the venue would have to pay it |
+| Fills / coins traded, a day | 2,511 / 10.90 |
+
+| Change | P&L before fees, a day | Markout at 10 s, per coin |
+|---|---|---|
+| gamma 1e-6 | -167.34 [-219.41, -121.98] | -12.25 |
+| gamma 1e-4 | -118.45 [-149.28, -90.55] | -13.30 |
+| latency 20 ms | -143.08 [-186.19, -105.47] | -12.16 |
+| latency 500 ms | -137.82 [-177.67, -103.88] | -11.10 |
+| orders of 0.001 | -20.93 [-26.03, -16.05] | -11.89 |
+| orders of 0.1 | -1,054.14 [-1,374.19, -788.02] | -13.74 |
+| no skew | -170.34 [-233.93, -115.28] | -12.16 |
+
+**What it says.**
+
+- Adverse selection is the whole loss. By the time an order is filled the mid has already
+  reached its price, so nothing is left of the distance it was posted at; a second later the
+  price is $12 beyond, and does not come back.
+- No setting tried changes that. Smaller orders lose less because they trade less: per coin, the
+  loss is the same. The latency tried makes no difference that these days can show.
+- The model takes the mid as a martingale that ignores our fills (ADR-014). Here a fill
+  announces the next move. That is the assumption that fails, not the calibration.
+- A likely reason, **not tested**: this venue is small and follows larger ones, so its orders are hit
+  when the price has already moved elsewhere. Testing it takes the feed of a larger venue.
+
+**What limits it.**
+
+- **The inventory limit is not a hard one.** The largest inventory exceeds it on 9 days of 14 in the
+  base configuration (0.195 coin for a limit of 0.1), on 6 to 14 days in the others. An order is
+  only sent if the inventory plus its size stays within the limit, so the excess can only come from
+  several orders of one side sent before the first fill was known. Left as it is, because the
+  protocol was fixed; a limit that counts the orders in flight is issue #33.
+- **Two days have long holes**: 12,657 s on the 19th, 7,167 s on the 30th. Without them the base loses
+  151.29 a day: they do not make the result.
+- On the 30th, 20,896 events carry a negative feed latency: a clock was off. The replay uses the
+  exchange's time, so the fills do not depend on it.
+- The mean feed latency, 27 to 34 ms a day with peaks at 6.7 s, is that of the data coming in, clock
+  difference included. It makes 100 ms plausible for an order and does not establish it.
+- The limits known in advance stand. The fee of 0.3 % is still to be confirmed on the venue's schedule; at
+  any fee that is not a rebate of 2.9 bp, the sign of the result is the same.
+
+**Decision.** The continuous service (`data-ingest`) runs the base configuration, unchanged: the
+aim is to show what this model does on a real book, not to look for settings that would have won
+on these days.
